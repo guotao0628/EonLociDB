@@ -23,7 +23,12 @@ jobs:
           if ((./scripts/check.ps1 -PlanOnly -Changed crates/eonloci-domain/src/model.rs).Count -ne (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Count) { throw 'shared contract' }
       - run: cargo test --release --locked --offline --workspace
       - shell: pwsh
-        run: ./scripts/smoke.ps1 -Release
+        run: |
+          1..3 | ForEach-Object {
+            cargo test --release --locked --offline -p eonloci-cli --test p0 --quiet
+            if ($LASTEXITCODE) { throw 'Repeated integration check failed' }
+          }
+          ./scripts/smoke.ps1 -Release
       - if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/preview.ps1

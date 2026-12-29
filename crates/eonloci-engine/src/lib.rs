@@ -18,9 +18,17 @@ pub enum Role {
     Publisher,
     Reader,
 }
+// A concurrent Unix fork may briefly retain a descriptor for the same open file
+// description. Closing our descriptor alone need not release flock immediately.
+struct DirectoryLock(File);
+impl Drop for DirectoryLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 pub struct Store {
     root: PathBuf,
-    _lock: File,
+    _lock: DirectoryLock,
     id: [u8; 16],
     pub generation: u64,
     pub pages_read: u64,
@@ -148,7 +156,7 @@ fn cut(name: &str) {
     }
 }
 impl Store {
-    fn lock(root: &Path) -> Result<File> {
+    fn lock(root: &Path) -> Result<DirectoryLock> {
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -156,7 +164,7 @@ impl Store {
             .write(true)
             .open(root.join("db.lock"))?;
         file.try_lock().context("DATABASE_BUSY")?;
-        Ok(file)
+        Ok(DirectoryLock(file))
     }
     pub fn create(root: &Path) -> Result<()> {
         fs::create_dir_all(root)?;
@@ -329,6 +337,18 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn releases_shared_description() -> Result<()> {
+        let t = tempfile::tempdir()?;
+        let lock = Store::lock(t.path())?;
+        let duplicate = lock.0.try_clone()?;
+        assert!(Store::lock(t.path()).is_err());
+        drop(lock);
+        let _new_owner = Store::lock(t.path())?;
+        drop(duplicate);
+        assert!(Store::lock(t.path()).is_err());
+        Ok(())
+    }
     #[test]
     fn slots() -> Result<()> {
         let mut r = Records::new();
