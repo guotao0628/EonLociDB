@@ -105,16 +105,20 @@ pub fn run(
         plan
     };
     let candidates = match (plan, src.indexes()) {
-        (Plan::Scan, _) | (_, None) => (0..n).collect::<Vec<_>>(),
-        (_, Some(ix)) => ix.candidates(q, plan),
+        (Plan::Scan, _) | (_, None) => None,
+        (_, Some(ix)) => Some(ix.candidates(q, plan)),
     };
     let access_us = start.elapsed().as_micros();
     let mut missing = 0;
     let mut matches = vec![];
     let mut warnings = BTreeSet::new();
-    for block in candidates.chunks(256) {
+    let candidate_count = candidates.as_ref().map_or(n, Vec::len);
+    let mut matched = 0;
+    let needed = offset.saturating_add(q.limit);
+    for start in (0..candidate_count).step_by(256) {
         ensure!(!cancel.load(Ordering::Relaxed), "CANCELLED");
-        for &i in block {
+        for pos in start..(start + 256).min(candidate_count) {
+            let i = candidates.as_ref().map_or(pos, |ids| ids[pos]);
             let r = &data.observations[i];
             let t = r.observed_at;
             if t < q.time.from || t + std::time::Duration::from_secs(3600) > q.time.until {
@@ -140,15 +144,22 @@ pub fn run(
             }
             match r.rain_milli {
                 None => missing += 1,
-                Some(mm) if mm > threshold => matches.push((r, mm, revision)),
+                Some(mm) if mm > threshold => {
+                    matched += 1;
+                    matches.push((r, mm, revision));
+                }
                 _ => {}
             }
         }
+        if matches.len() > needed.saturating_mul(2).max(512) {
+            matches.select_nth_unstable_by_key(needed, |(r, _, _)| {
+                (r.observed_at, &r.station_id, &r.observation_id)
+            });
+            matches.truncate(needed);
+        }
     }
     let predicate_us = start.elapsed().as_micros() - access_us;
-    let matched = matches.len();
-    let needed = offset.saturating_add(q.limit);
-    if matched > needed {
+    if matches.len() > needed {
         matches.select_nth_unstable_by_key(needed, |(r, _, _)| {
             (r.observed_at, &r.station_id, &r.observation_id)
         });
@@ -187,7 +198,7 @@ pub fn run(
         Stats {
             plan,
             input: n,
-            candidates: candidates.len(),
+            candidates: candidate_count,
             matched,
             access_us,
             predicate_us,

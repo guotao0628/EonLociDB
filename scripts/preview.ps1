@@ -7,7 +7,7 @@ if ($LASTEXITCODE) { throw 'build failed' }
 $version = & "$PSScriptRoot/version.ps1"
 if ((& ./target/release/eonloci-cli.exe --version) -cne "EonLociDB $version") { throw 'CLI version mismatch' }
 $dir = (New-Item -ItemType Directory -Path (Join-Path target ('preview-' + [guid]::NewGuid()))).FullName
-Copy-Item -LiteralPath target/release/eonloci-cli.exe,LICENSE,NOTICE,docs/P0_PREVIEW.md,docs/VERSIONING.md,CHANGELOG.md,scripts/portable-check.ps1,Cargo.lock -Destination $dir
+Copy-Item -LiteralPath target/release/eonloci-cli.exe,LICENSE,NOTICE,docs/P0_PREVIEW.md,CHANGELOG.md,scripts/portable-check.ps1,Cargo.lock -Destination $dir
 Copy-Item -LiteralPath fixtures -Destination $dir -Recurse
 Set-Content -LiteralPath (Join-Path $dir 'START.txt') -Encoding utf8 -Value "EonLociDB CLI ${version}, Windows x64. Unsigned. Extract to a writable directory. Run .\portable-check.ps1 in PowerShell from that directory. Use synthetic data only. See P0_PREVIEW.md for limitations. Source build instructions and links in that document apply to the repository."
 ./scripts/notices.ps1 -Destination $dir

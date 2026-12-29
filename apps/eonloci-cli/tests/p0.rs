@@ -513,6 +513,9 @@ fn selective_pages_and_receipts() {
     let before = call(db, &["publish", V]);
     assert_eq!(call(db, &["catalog"])[0]["observations"], 10000);
     assert_eq!(call(db, &["describe", V])["observations"], 10000);
+    let ix = call(db, &["reindex", V]);
+    assert_eq!(ix["changed"], false);
+    assert_eq!(ix["wal_bytes"], 0);
     let scan = call(db, &["query", Q, "--plan", "scan"]);
     for plan in ["time", "both", "space"] {
         let r = call(db, &["query", Q, "--plan", plan]);
@@ -537,9 +540,64 @@ fn selective_pages_and_receipts() {
         call(db, &["query", file.to_str().unwrap(), "--plan", "scan"])["digest"]
     );
     assert_eq!(before["generation"], call(db, &["doctor"])["generation"]);
+    let mut wide = read_json(&root().join(Q));
+    wide["time"]["from"] = json!("2026-01-01T00:00:00Z");
+    write_json(&file, &wide);
+    let broad = call(db, &["query", file.to_str().unwrap()]);
+    assert_eq!(broad["stats"]["matched"], 10000);
+    assert_eq!(broad["stats"]["zone_pruning"], true);
+    assert!(broad["stats"]["cache_evictions"].as_u64().unwrap() > 0);
+    let next = call(db, &["next", broad["next_cursor"].as_str().unwrap()]);
+    let mut ids: Vec<_> = (0..10000)
+        .filter(|i| i % 50 != 0)
+        .map(|i| i.to_string())
+        .collect();
+    ids.sort();
+    for (r, id) in next["rows"].as_array().unwrap().iter().zip(&ids[100..200]) {
+        assert_eq!(r["observation_id"], *id);
+    }
     let id = scan["receipt_id"].as_str().unwrap();
     assert_eq!(call(db, &["verify", id])["digest"], scan["digest"]);
     fs::write(db.join(format!("{}.receipt", id.replace('-', ""))), b"bad").unwrap();
     err(db, &["verify", id], "BAD_RECEIPT");
     err(db, &["verify", "../identity"], "RECEIPT_NOT_FOUND");
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn delta_crash_matrix() {
+    let base = setup();
+    {
+        let (mut store, mut rows) = Store::open(base.path(), Role::Admin).unwrap();
+        for n in 0..48 {
+            rows.insert(format!("z/{n:03}"), vec![3; 6900]);
+        }
+        store.commit(&rows).unwrap();
+    }
+    for cut in [
+        "before", "partial", "append", "synced", "page", "data", "meta", "reclaim",
+    ] {
+        let t = tempfile::tempdir().unwrap();
+        let db = t.path().join("copy");
+        call(base.path(), &["backup", db.to_str().unwrap()]);
+        let status = cli(&db)
+            .env("EON_TEST_CRASH", cut)
+            .args(["revoke", D])
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(86));
+        if cut == "synced" {
+            let wal = fs::read(db.join("wal")).unwrap();
+            assert!(wal.starts_with(b"EONDL001") && wal.len() < 8192 * 5);
+        }
+        for _ in 0..2 {
+            call(&db, &["doctor"]);
+            let visible = call(&db, &["catalog"]);
+            assert_eq!(
+                visible.as_array().unwrap().len(),
+                usize::from(matches!(cut, "before" | "partial" | "append")),
+                "{cut}"
+            );
+        }
+    }
 }

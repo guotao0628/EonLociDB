@@ -61,7 +61,13 @@ pub struct Db {
 }
 pub fn store_blob(records: &mut Records, key: &str, bytes: &[u8]) {
     let prefix = format!("{key}/");
-    records.retain(|k, _| !k.starts_with(&prefix));
+    let stale: Vec<_> = records
+        .range(prefix.clone()..format!("{key}0"))
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in stale {
+        records.remove(&k);
+    }
     for (i, block) in bytes.chunks(7000).enumerate() {
         records.insert(format!("{prefix}{i:08}"), block.to_vec());
     }
@@ -193,31 +199,35 @@ impl Db {
             .range(prefix.clone()..)
             .take_while(|(k, _)| k.starts_with(&prefix))
         {
-            let row = if r.first() == Some(&b'[') {
-                let (observation_id, station_id, observed_at, rain_milli, source_row, source_id): (
-                    String,
-                    String,
-                    Time,
-                    Option<i64>,
-                    usize,
-                    String,
-                ) = serde_json::from_slice(r)?;
-                let point = *s.stations.get(&station_id).context("STATION_GONE")?;
-                ReadingV1 {
-                    observation_id,
-                    station_id,
-                    observed_at,
-                    rain_milli,
-                    source_row,
-                    source_id,
-                    point,
-                }
-            } else {
-                serde_json::from_slice(r)?
-            };
-            s.observations.push(row)
+            Self::push_row(&mut s, r)?;
         }
         Ok(s)
+    }
+    fn push_row(s: &mut Snapshot, r: &[u8]) -> Result<()> {
+        let row = if r.first() == Some(&b'[') {
+            let (observation_id, station_id, observed_at, rain_milli, source_row, source_id): (
+                String,
+                String,
+                Time,
+                Option<i64>,
+                usize,
+                String,
+            ) = serde_json::from_slice(r)?;
+            let point = *s.stations.get(&station_id).context("STATION_GONE")?;
+            ReadingV1 {
+                observation_id,
+                station_id,
+                observed_at,
+                rain_milli,
+                source_row,
+                source_id,
+                point,
+            }
+        } else {
+            serde_json::from_slice(r)?
+        };
+        s.observations.push(row);
+        Ok(())
     }
     pub fn get(&self, v: &str) -> Result<Snapshot> {
         ensure!(self.dir.published.contains(v), "VERSION_GONE");
@@ -264,17 +274,13 @@ impl Db {
             self.records.clear();
             self.fetch(&format!("snapshot/{v}"))?;
             if let Some(&count) = self.dir.counts.get(&v) {
-                let key = format!("zones/{v}");
+                let mut s = self.get(&v)?;
+                ensure!(s.manifest.dataset_id == q.dataset_id, "VERSION_GONE");
+                let mut intervals = Vec::new();
                 if matches!(plan, eonloci_core::Plan::Scan) {
-                    self.fetch(&format!("obs/{v}"))?;
-                    ensure!(
-                        self.records
-                            .range(format!("obs/{v}/")..format!("obs/{v}0"))
-                            .count()
-                            == count,
-                        "BAD_COUNT"
-                    );
+                    intervals.push((0, count));
                 } else {
+                    let key = format!("zones/{v}");
                     self.fetch(&key)?;
                     let zones: Vec<Zone> = serde_json::from_slice(&blob(&self.records, &key)?)?;
                     ensure!(zones.len() == count.div_ceil(BLOCK), "BAD_ZONES");
@@ -289,13 +295,23 @@ impl Db {
                             i += 1
                         }
                         let hi = count.min(i * BLOCK);
-                        let rows = self
-                            .store
-                            .range(&format!("obs/{v}/{lo:010}"), &format!("obs/{v}/{hi:010}"))?;
-                        ensure!(rows.len() == hi - lo, "BAD_COUNT");
-                        self.records.extend(rows);
+                        intervals.push((lo, hi));
                     }
                 }
+                for (lo, hi) in intervals {
+                    let mut expected = lo;
+                    self.store.visit(
+                        &format!("obs/{v}/{lo:010}"),
+                        &format!("obs/{v}/{hi:010}"),
+                        |key, r| {
+                            ensure!(key == format!("obs/{v}/{expected:010}"), "BAD_COUNT");
+                            expected += 1;
+                            Self::push_row(&mut s, &r)
+                        },
+                    )?;
+                    ensure!(expected == hi, "BAD_COUNT");
+                }
+                return Ok(s);
             } else {
                 self.fetch(&format!("obs/{v}"))?;
                 if !matches!(plan, eonloci_core::Plan::Scan) {
@@ -308,16 +324,13 @@ impl Db {
         Ok(s)
     }
     pub fn index(&self, s: &Snapshot) -> Option<Indexes> {
-        if self.store.paged() && self.dir.counts.contains_key(&s.manifest.version_id) {
-            return Some(Indexes::build(s));
-        }
         let bytes = blob(&self.records, &format!("index/{}", s.manifest.version_id)).ok()?;
         if bytes.len() < 64 || bytes[..64] != *digest(&bytes[64..]).as_bytes() {
             return None;
         }
         serde_json::from_slice(&bytes[64..]).ok()
     }
-    fn build(&mut self, s: &Snapshot) -> Result<()> {
+    fn build(&mut self, s: &Snapshot) -> Result<bool> {
         if s.observations.len() > BLOCK {
             let v = &s.manifest.version_id;
             let zones: Vec<_> = s
@@ -340,28 +353,50 @@ impl Db {
                     z
                 })
                 .collect();
+            let key = format!("zones/{v}");
+            let bytes = serde_json::to_vec(&zones)?;
+            let prefix = format!("index/{v}/");
+            let stale: Vec<_> = self
+                .records
+                .range(prefix..format!("index/{v}0"))
+                .map(|(k, _)| k.clone())
+                .collect();
+            if stale.is_empty()
+                && self.dir.counts.get(v) == Some(&s.observations.len())
+                && blob(&self.records, &key).is_ok_and(|prior| prior == bytes)
+            {
+                return Ok(false);
+            }
+            for k in stale {
+                self.records.remove(&k);
+            }
             self.dir.counts.insert(v.clone(), s.observations.len());
-            store_blob(
-                &mut self.records,
-                &format!("zones/{v}"),
-                &serde_json::to_vec(&zones)?,
-            );
+            store_blob(&mut self.records, &key, &bytes);
+            return Ok(true);
         }
         let bytes = serde_json::to_vec(&Indexes::build(s))?;
         let mut payload = digest(&bytes).into_bytes();
         payload.extend(bytes);
+        if blob(&self.records, &format!("index/{}", s.manifest.version_id))
+            .is_ok_and(|prior| prior == payload)
+        {
+            return Ok(false);
+        }
         store_blob(
             &mut self.records,
             &format!("index/{}", s.manifest.version_id),
             &payload,
         );
-        Ok(())
+        Ok(true)
     }
-    pub fn reindex(&mut self, v: &str) -> Result<()> {
+    pub fn reindex(&mut self, v: &str) -> Result<bool> {
         self.admin()?;
         let s = self.get(v)?;
-        self.build(&s)?;
-        self.save()
+        let changed = self.build(&s)?;
+        if changed {
+            self.save()?
+        }
+        Ok(changed)
     }
     pub fn publish(&mut self, v: &str, switch: bool) -> Result<()> {
         self.write()?;

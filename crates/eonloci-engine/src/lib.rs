@@ -1,4 +1,5 @@
 //! Single-writer copy-on-checkpoint store. Logical records are independent of page slots.
+mod delta;
 mod pool;
 use anyhow::{Context, Result, ensure};
 use crc32fast::hash;
@@ -32,6 +33,8 @@ pub struct Store {
     id: [u8; 16],
     pub generation: u64,
     pub pages_read: u64,
+    pub wal_bytes: usize,
+    pub data_bytes_written: usize,
     pub role: Role,
     poison: bool,
     pool: Option<pool::Pool>,
@@ -82,10 +85,14 @@ fn encode(id: [u8; 16], seq: u64, rows: &Records) -> Result<Vec<u8>> {
     let mut out = vec![];
     let mut p = header(id, seq, 0);
     let (mut count, mut top) = (0, END);
+    let mut observations = false;
     for (key, data) in rows {
+        let obs = key.starts_with("obs/");
+        let boundary = obs != observations && count > 0;
+        observations = obs;
         let size = 2 + key.len() + data.len();
         ensure!(size <= END - 52, "ROW_TOO_LARGE");
-        if top < 52 + 4 * count + size {
+        if boundary || top < 52 + 4 * count + size {
             put(&mut p, 42, count);
             put(&mut p, 44, top);
             seal(&mut p);
@@ -215,6 +222,8 @@ impl Store {
             id,
             generation: seq,
             pages_read: 0,
+            wal_bytes: 0,
+            data_bytes_written: 0,
             role,
             poison: false,
             pool: None,
@@ -233,41 +242,52 @@ impl Store {
                 );
                 let next = number(&wal, 24);
                 ensure!(next == seq || Some(next) == seq.checked_add(1), "WAL_GAP");
-                let rows = decode(id, next, &wal[..n])?;
-                db.pages_read = (n / PAGE) as u64;
-                db.checkpoint(next, &wal[..n])?;
+                let expanded;
+                let data = if delta::delta(&wal) {
+                    expanded = db.expand(&wal[..n])?;
+                    &expanded[..]
+                } else {
+                    &wal[..n]
+                };
+                let rows = decode(id, next, data)?;
+                db.pages_read = (data.len() / PAGE) as u64;
+                db.checkpoint(next, data)?;
                 db.total_pages = db.pages_read;
                 return Ok((db, rows));
             }
-            // An incomplete append may contain a partial data page or a prefix of the trailer.
-            let (complete, tail) = wal.as_chunks::<PAGE>();
-            if let Some(first) = complete.first() {
-                let generation = number(first, 24);
-                ensure!(
-                    generation == seq || Some(generation) == seq.checked_add(1),
-                    "WAL_GAP"
-                );
-                for (i, page) in complete.iter().enumerate() {
+            if delta::delta(&wal) {
+                delta::incomplete(&wal, id, seq)?;
+            } else {
+                // An incomplete append may contain a partial data page or a prefix of the trailer.
+                let (complete, tail) = wal.as_chunks::<PAGE>();
+                if let Some(first) = complete.first() {
+                    let generation = number(first, 24);
                     ensure!(
-                        valid(page)
-                            && page[8..24] == id
-                            && number(page, 24) == generation
-                            && number(page, 32) == i as u64,
-                        "CORRUPT_WAL"
+                        generation == seq || Some(generation) == seq.checked_add(1),
+                        "WAL_GAP"
                     );
+                    for (i, page) in complete.iter().enumerate() {
+                        ensure!(
+                            valid(page)
+                                && page[8..24] == id
+                                && number(page, 24) == generation
+                                && number(page, 32) == i as u64,
+                            "CORRUPT_WAL"
+                        );
+                    }
                 }
+                let magic = b"EONDB001";
+                let checksum = hash(&wal[..complete.len() * PAGE]).to_le_bytes();
+                let mut trailer = checksum.to_vec();
+                trailer.extend(b"COMMIT01");
+                ensure!(
+                    tail.is_empty()
+                        || magic.starts_with(tail)
+                        || tail.starts_with(magic)
+                        || (!complete.is_empty() && trailer.starts_with(tail)),
+                    "BAD_WAL_TAIL"
+                );
             }
-            let magic = b"EONDB001";
-            let checksum = hash(&wal[..complete.len() * PAGE]).to_le_bytes();
-            let mut trailer = checksum.to_vec();
-            trailer.extend(b"COMMIT01");
-            ensure!(
-                tail.is_empty()
-                    || magic.starts_with(tail)
-                    || tail.starts_with(magic)
-                    || (!complete.is_empty() && trailer.starts_with(tail)),
-                "BAD_WAL_TAIL"
-            );
             write_sync(&log, &[])?;
         }
         let file = File::open(root.join(format!("data{}", seq % 2)))?;
@@ -293,6 +313,9 @@ impl Store {
     pub fn paged(&self) -> bool {
         self.pool.is_some()
     }
+    pub fn evictions(&self) -> u64 {
+        self.pool.as_ref().map_or(0, |p| p.evictions)
+    }
     pub fn hits(&self) -> u64 {
         self.pool.as_ref().map_or(0, |p| p.hits)
     }
@@ -309,6 +332,19 @@ impl Store {
     }
     // The encoder visits sorted keys. Seek the first page ending at or after lo.
     pub fn range(&mut self, lo: &str, hi: &str) -> Result<Records> {
+        let mut rows = Records::new();
+        self.visit(lo, hi, |k, v| {
+            ensure!(rows.insert(k, v).is_none(), "DUPLICATE_KEY");
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+    pub fn visit(
+        &mut self,
+        lo: &str,
+        hi: &str,
+        mut consume: impl FnMut(String, Vec<u8>) -> Result<()>,
+    ) -> Result<()> {
         ensure!(lo < hi && self.paged(), "INVALID_RANGE");
         let (mut left, mut right) = (0, self.total_pages);
         while left < right {
@@ -320,26 +356,21 @@ impl Store {
                 left = mid + 1
             }
         }
-        let mut rows = Records::new();
         for no in left..self.total_pages {
             for (k, v) in self.page(no)? {
                 if k.as_str() >= hi {
-                    return Ok(rows);
+                    return Ok(());
                 }
                 if k.as_str() >= lo {
-                    ensure!(rows.insert(k, v).is_none(), "DUPLICATE_KEY")
+                    consume(k, v)?;
                 }
             }
         }
-        Ok(rows)
+        Ok(())
     }
     fn checkpoint(&mut self, next: u64, data: &[u8]) -> Result<()> {
         let slot = next % 2;
-        let mut f = File::create(self.root.join(format!("data{slot}")))?;
-        f.write_all(&data[..PAGE])?;
-        cut("page");
-        f.write_all(&data[PAGE..])?;
-        f.sync_all()?;
+        self.write_slot(&self.root.join(format!("data{slot}")), data)?;
         cut("data");
         write_sync(
             &self.root.join(format!("meta{slot}")),
@@ -354,6 +385,7 @@ impl Store {
         write_sync(&self.root.join("wal"), &[])?;
         cut("reclaim");
         self.generation = next;
+        self.total_pages = (data.len() / PAGE) as u64;
         Ok(())
     }
     pub fn commit(&mut self, records: &Records) -> Result<()> {
@@ -365,14 +397,17 @@ impl Store {
             .checked_add(1)
             .context("GENERATION_OVERFLOW")?;
         let bytes = encode(self.id, seq, records)?;
+        let delta = self.journal(seq, &bytes)?;
+        let journal = delta.as_deref().unwrap_or(&bytes);
+        self.wal_bytes = journal.len() + 12;
         self.poison = true;
         cut("before");
         let mut f = File::create(self.root.join("wal"))?;
-        f.write_all(&bytes[..PAGE / 2])?;
+        f.write_all(&journal[..PAGE / 2])?;
         cut("partial");
-        f.write_all(&bytes[PAGE / 2..])?;
+        f.write_all(&journal[PAGE / 2..])?;
         cut("append");
-        f.write_all(&hash(&bytes).to_le_bytes())?;
+        f.write_all(&hash(journal).to_le_bytes())?;
         f.write_all(b"COMMIT01")?;
         f.sync_all()?;
         cut("synced");

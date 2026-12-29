@@ -1,18 +1,16 @@
 # EonLoci Maps · 地图服务中间件规划
 
-本组件与数据库共用 [Apache-2.0](../LICENSE) 许可。暂定名称 EonLoci Maps，拟用 Rust 独立开发，进程名 `eonloci-maps`。G0 已提供 CLI 本地原型，网络接口尚未实现，未通过 OGC 一致性测试。地图里程碑 G0–G2 与[数据库路线](../ROADMAP.md)分开验收。
+本组件与数据库共用 [Apache-2.0](../LICENSE) 许可。暂定名称 EonLoci Maps，进程名 `eonloci-maps`。G0 已提供 CLI 本地原型，网络接口尚未实现，未通过 OGC 一致性测试。地图里程碑 G0–G2 与[数据库路线](../ROADMAP.md)分开验收。
 
 ## 1. 产品边界
 
-让同一套图层同时服务于 Studio、浏览器、桌面 GIS 和智能体。用户可以浏览专题地图、下载获准的要素、点查像元、提取保持原始量纲的栅格。安装数据库无需启动地图服务，地图服务无需安装 GeoServer 或 MapServer。
+让同一套图层同时服务于 Studio、浏览器、桌面 GIS 和智能体。用户可以浏览专题地图、下载获准的要素、点查像元、提取保持原始量纲的栅格。数据库和地图服务可分别部署。
 
-| 研究对象 | 参考内容 | 本项目取舍 |
+| 模块 | 功能 | 实施方式 |
 | --- | --- | --- |
-| [GeoServer 服务目录](https://docs.geoserver.org/stable/en/user/services/index.html) | 工作区、数据源、图层、图层组、样式和多协议发布 | 一份版本化图层配置决定可用接口，每个接口独立授权 |
-| [GeoWebCache](https://docs.geoserver.org/stable/en/user/geowebcache/index.html) | 按需缓存瓦片 | 先做进程内限量缓存，再做磁盘缓存、预热和换版清理 |
-| [MapServer 绘制源码](https://github.com/MapServer/MapServer/blob/main/src/mapdraw.c) | 地图绘制入口、矢量与栅格的分层绘制 | 编译只读地图配置，按图层顺序绘制并统一合成，渲染与协议解析分离 |
-
-源码调研时记录提交、文件、行为测试和许可。自行定义 Rust 接口，不要求兼容上游配置文件。
+| 图层管理 | 工作区、数据源、图层组和样式 | 由版本化配置决定可用接口，每个接口独立授权 |
+| 瓦片缓存 | 按需生成和复用瓦片 | 先做容量受限的内存缓存，再增加磁盘缓存、预热和换版清理 |
+| 渲染 | 合成矢量和栅格 | 按配置顺序绘制图层，渲染与协议解析分离 |
 
 ## 2. 部署与数据流
 

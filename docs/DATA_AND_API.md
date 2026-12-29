@@ -2,7 +2,7 @@
 
 [架构](../ARCHITECTURE.md) · [验收](DELIVERY.md) · 设计草案 v1，尚无可调用服务。示例是未来契约测试的输入。
 
-下表的 SQL 类型名仅描述语义。时间在内核使用 UTC 微秒整数并保留原偏移；几何编码携带类型、坐标轴和 SRID。下文 SQL 用于表达预期行为，不要求安装 PostgreSQL、PostGIS 或 pgvector。
+下表的 SQL 类型名仅描述语义。时间在内核使用 UTC 微秒整数并保留原偏移；几何编码携带类型、坐标轴和 SRID。下文 SQL 用于表达预期行为，由本地数据库执行等价查询。
 
 ## 1. 数据模型
 
@@ -75,7 +75,7 @@ ORDER BY observed_at, station_id, observation_id
 LIMIT $11;
 ```
 
-上述 SQL 仅作语义参考，由 Rust 原生执行器执行等价计划，无需外部 SQL 服务。模板展示矩形加一小时累计值的第一页筛选逻辑。area 也可仅给 region_id，此时改用同租户、同数据版本的 region_revision，按 valid_from <= observed_at < valid_until 选取（空结束表示持续），以 ST_Covers(区域, 观测点) 精筛。未覆盖的时段明确报告缺口。回执按观测附区域修订号。不能用当前边界解释历史事件。执行前在同一一致性快照中验证主体和已发布版本。绑定 $11 为受限页长加一，探测下一页。缺测统计复用同一范围并去掉数值阈值，单独计数。后续页增加 (observed_at,station_id,observation_id) 的字典序严格下界，禁止客户端拼接字段、排序或表达式。所有排序列非空。P1 引入 as_of 后同时约束 published_at 和 available_at 不晚于 as_of。
+上述 SQL 用于描述查询语义，由数据库执行等价计划，无需外部 SQL 服务。模板展示矩形加一小时累计值的第一页筛选逻辑。area 也可仅给 region_id，此时改用同租户、同数据版本的 region_revision，按 valid_from <= observed_at < valid_until 选取（空结束表示持续），以 ST_Covers(区域, 观测点) 精筛。未覆盖的时段明确报告缺口。回执按观测附区域修订号。不能用当前边界解释历史事件。执行前在同一一致性快照中验证主体和已发布版本。绑定 $11 为受限页长加一，探测下一页。缺测统计复用同一范围并去掉数值阈值，单独计数。后续页增加 (observed_at,station_id,observation_id) 的字典序严格下界，禁止客户端拼接字段、排序或表达式。所有排序列非空。P1 引入 as_of 后同时约束 published_at 和 available_at 不晚于 as_of。
 
 ### 结果投影与回执
 
@@ -128,8 +128,8 @@ CLI 默认输出人类可读结果，--json 的 stdout 只输出契约，诊断�
 
 P2 增加 parcel_lineage(parent_revision, child_revision, change_kind, effective_at, source_id)。每条边引用同一租户内可核查的区域修订，要求时间前进、禁止环。拆分为一对多，合并为多对一，同名和空间重叠不能单独证明沿革。以本次巡查开始时刻为严格上界，先追踪授权的历史分支，再筛选各事件发生时有效的边界与可见证据。按观测时刻倒序、ID 升序。无唯一关系时返回 ambiguous 和候选分支，未授权分支不显示。晚到记录只能在其可用时刻之后影响 as_of 结果。
 
-## 6. 实现依据
+## 6. 行为验收
 
-- [PostGIS ST_Covers](https://postgis.net/docs/ST_Covers.html) 与 [ST_Transform](https://postgis.net/docs/ST_Transform.html) 说明边界包含和真实坐标转换。
-- [PostgreSQL 事务隔离](https://www.postgresql.org/docs/current/transaction-iso.html) 与 [行级安全](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) 支撑快照和运行角色设计。
-- [pgvector](https://github.com/pgvector/pgvector) 说明精确、近似检索、条件过滤与迭代扫描。具体能力按最终锁定版本验证。
+- 空间查询覆盖边界、孔洞和坐标转换。
+- 事务和授权测试核对快照可见性、角色限制与撤权。
+- 向量检索以精确距离为基线，分别验证过滤条件、近似召回率和排序。

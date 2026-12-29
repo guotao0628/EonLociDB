@@ -1,6 +1,6 @@
 # EonLociDB 产品定位与 GeoAgent Studio 协作边界
 
-**EonLociDB 是面向智能体与地理应用的 Rust 原生时空数据库。** 它按地点、时间、数据版本和访问权限提供可核验的数据，让不同应用能查到同一批观测，解释数据当时是否可用，并追溯计算依据。
+**EonLociDB 是面向智能体与地理应用的时空数据库。** 它按地点、时间、数据版本和访问权限提供可核验的数据，让不同应用能查到同一批观测，解释数据当时是否可用，并追溯计算依据。
 
 **EonLoci** 作为产品家族名称，覆盖数据库及可选中间件。**GeoAgent Studio** 是优先验证的独立应用，负责把研究问题组织成实验，并让用户审阅过程和结论。两个产品分别安装、版本管理和授权。数据库也服务于普通 GIS、脚本和其他智能体。无模型、无 GeoAgent 时，核心数据功能仍可独立验收。
 
@@ -61,4 +61,4 @@
 | 引证 | 将 receipt_get 返回的回执 ID 与输入版本关联到 GeoAgent 实验记录，保持实验 ID 和数据库回执 ID 分离 |
 | 回放 | 发布修订版后，回读旧版仍得到原始结果。撤权后拒绝读取，清除版本后报告 VERSION_GONE。断开服务时保留本地实验，远程数据明确显示不可用 |
 
-参考核对点为 GeoAgent 工作区的 Cargo.toml、ARCHITECTURE.md、crates/geoagent-storage/src/lib.rs、crates/geoagent-geodata/src/reference.rs、crates/geoagent-mcp-client/src/lib.rs 和 crates/geoagent-application/src/interop.rs。当前客户端协议常量为 2025-11-25，联调时重新核对协商结果。现有 Reference 类型还涉及垂直基准、精度和质量掩膜，接入前需验证字段映射；缺少必填信息的二维数据不能伪造高程或精度。
+客户端接入时协商协议版本，联调时核对协商结果。现有 Reference 类型还涉及垂直基准、精度和质量掩膜，接入前需验证字段映射；缺少必填信息的二维数据不能伪造高程或精度。

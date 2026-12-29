@@ -66,7 +66,7 @@ fn main() -> Result<()> {
             let start = Instant::now();
             let batch = cli(&["import", input.to_str().unwrap()])?;
             let staged = start.elapsed().as_secs_f64();
-            cli(&["publish", batch["version_id"].as_str().unwrap()])?;
+            let published = cli(&["publish", batch["version_id"].as_str().unwrap()])?;
             let publish = start.elapsed().as_secs_f64();
             let timer = Instant::now();
             let result = cli(&[
@@ -92,7 +92,7 @@ fn main() -> Result<()> {
             );
             println!(
                 "{}",
-                json!({"rows":n,"clustered":clustered,"stage_seconds":staged,"import_publish_rows_sec":n as f64/publish,"open_query_ms":elapsed,"stats":result["stats"]})
+                json!({"publish_wal_bytes":published["wal_bytes"],"publish_data_bytes":published["data_bytes_written"],"rows":n,"clustered":clustered,"stage_seconds":staged,"import_publish_rows_sec":n as f64/publish,"open_query_ms":elapsed,"stats":result["stats"]})
             );
         }
     }
