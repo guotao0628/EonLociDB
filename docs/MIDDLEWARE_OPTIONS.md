@@ -1,12 +1,12 @@
 # EonLoci 中间件规划
 
-与 Maps 合计九个方向，已纳入[产品家族路线](POSITIONING.md)。优先建设 DB、Connect、Catalog、Maps 和 Compute。沿用 Rust 自研路线。名称暂定，具体排期未定。未引入上游代码或新增运行依赖。选型前按模块固定参考提交，记录接口、行为、测试和许可。
+与 Maps 合计九个开源中间件，自研代码统一采用 [Apache-2.0](../LICENSE)，已纳入[产品家族路线](POSITIONING.md)。优先建设 DB、Connect、Catalog、Maps 和 Compute。沿用 Rust 自研路线。名称暂定，具体排期未定。当前 P0 使用锁定的 Rust 依赖，未要求安装外部数据库或地图服务器。选型前按模块固定参考提交，记录接口、行为、测试和许可。
 
 ## 先用一个问题决定开发顺序
 
 流域管理员收到雨量站记录和多期降雨栅格，希望查找同一小时的资料，计算各子流域面平均雨量，并在地图上查看结果和依据。现有[数据库规划](../ROADMAP.md)负责事务、时空查询与版本，[地图服务](MAP_SERVICE.md)负责发布和显示。缺少的是多源数据接入、跨数据集发现、可重复的计算及持续更新。
 
-| 候选方向 | GitHub 参考 | 第一项交付与边界 | 建议形态 |
+| 中间件 | GitHub 参考 | 第一项交付与边界 | 建议形态 |
 | --- | --- | --- | --- |
 | Connect 数据接入与转换 | [Re:Earth Flow](https://github.com/reearth/reearth-flow)、[Geozero](https://github.com/georust/geozero)、[GDAL](https://github.com/OSGeo/gdal) | 把站点 CSV、流域 GeoJSON、降雨 GeoTIFF 组织为一批，映射字段、单位和坐标，生成质量报告。调用已有导入事务 | 首先做 CLI 模块，持续采集时再启用常驻进程 |
 | Catalog 时空资产目录 | [rustac](https://github.com/stac-utils/rustac)、[stac-fastapi](https://github.com/stac-utils/stac-fastapi)、[OpenLineage](https://github.com/OpenLineage/OpenLineage) | 按足迹、时间和波段发现资料，追踪输入、作业、成果。由数据库版本和 raster_asset 生成目录视图，影像优先映射 STAC | 首先做只读 API，跨库联合检索时再拆服务 |

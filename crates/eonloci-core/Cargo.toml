@@ -1,0 +1,13 @@
+[package]
+name = "eonloci-core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+eonloci-domain.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+geo.workspace = true

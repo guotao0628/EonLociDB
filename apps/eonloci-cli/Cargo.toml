@@ -6,4 +6,16 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-eonloci-domain = { path = "../../crates/eonloci-domain" }
+eonloci-domain.workspace = true
+eonloci-engine.workspace = true
+eonloci-core.workspace = true
+eonloci-connect.workspace = true
+eonloci-catalog.workspace = true
+eonloci-maps.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

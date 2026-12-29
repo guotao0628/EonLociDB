@@ -1,6 +1,6 @@
 # EonLoci Maps · 地图服务中间件规划
 
-暂定名称 EonLoci Maps，拟用 Rust 独立开发，进程名 `eonloci-maps`。当前是设计草案，未实现接口，未通过 OGC 一致性测试。地图里程碑 G0–G2 与[数据库路线](../ROADMAP.md)分开验收。
+本组件与数据库共用 [Apache-2.0](../LICENSE) 许可。暂定名称 EonLoci Maps，拟用 Rust 独立开发，进程名 `eonloci-maps`。G0 已提供 CLI 本地原型，网络接口尚未实现，未通过 OGC 一致性测试。地图里程碑 G0–G2 与[数据库路线](../ROADMAP.md)分开验收。
 
 ## 1. 产品边界
 

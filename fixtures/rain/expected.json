@@ -1,0 +1,15 @@
+{
+  "rows": [
+    {
+      "station_id": "B",
+      "rain_mm": 46,
+      "source_row": 2
+    },
+    {
+      "station_id": "C",
+      "rain_mm": 32,
+      "source_row": 3
+    }
+  ],
+  "missing_in_scope": 1
+}

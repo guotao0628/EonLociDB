@@ -1,0 +1,12 @@
+[package]
+name = "eonloci-maps"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+eonloci-domain.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+png.workspace = true

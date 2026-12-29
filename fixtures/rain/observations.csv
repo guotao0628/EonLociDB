@@ -1,0 +1,8 @@
+observation_id,station_id,observed_at,period_seconds,rain_mm,unit,quality,source_id
+obs-1,A,2026-01-01T16:00:00+08:00,3600,29,mm,valid,source-1
+obs-2,B,2026-01-01T16:00:00+08:00,3600,46,mm,valid,source-2
+obs-3,C,2026-01-01T16:00:00+08:00,3600,32,mm,valid,source-3
+obs-4,D,2026-01-01T16:00:00+08:00,3600,50,mm,valid,source-4
+obs-5,E,2026-01-01T16:00:00+08:00,3600,30,mm,valid,source-5
+obs-6,F,2026-01-01T16:00:00+08:00,3600,,mm,missing,source-6
+obs-7,B,2026-01-01T12:00:00+08:00,3600,37,mm,valid,source-7

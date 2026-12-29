@@ -1,0 +1,117 @@
+# P0 单机开发预览与首版发布清单
+
+本版为 **v0.1.0-alpha.1**，面向开发者的单机预览。实际发行状态以 GitHub Releases 为准。
+
+## 首版交付边界
+
+面向开发者，在单用户可信环境重现一条从原始数据到可复查结果的流程。优先提供源码、Windows x64 CLI、合成样例及操作手册。首版可附 Connect、Catalog、Maps 的本地功能。网络服务、完整 SQL、并发写、向量检索、MCP、桌面端、九个中间件全量功能及生产支持不属于首版承诺。
+
+| 发布前检查 | 当前依据与放行条件 |
+| --- | --- |
+| 独立可运行 | 本机空目录建库、导入、发布、查询、出图、备份、恢复与回执复算已实测。发布前用最终打包文件在第二台干净机器复跑，记录操作系统、架构和校验值 |
+| 正确性 | 原始七行、全扫描、时间索引、空间索引、组合计划和参数 SQL 均需返回 B、C，缺测 1。按下文运行全套检查 |
+| 数据安全 | 进程中断恢复测试已覆盖八个切点。仅限可再生数据。需复查最终构建的迁移和备份恢复，保留原始输入。未做物理断电、硬件故障或多用户对抗测试 |
+| 构建验证 | 本机运行格式检查、Clippy、单元与集成测试。工作流已写入仓库，待在实际 CI 运行并复核结果。仅声明通过的平台 |
+| 发行审查 | 核查提交差异、敏感数据、锁定依赖的许可证、再分发声明与制品清单。确定支持范围后更新版本、变更说明、源码对应提交、二进制与 SHA-256。签名状态须披露 |
+| 发布操作 | 以上完成后再发布 GitHub Pre-release，验证下载包后更新官网。P0-18 与 P0-F08 在独立环境验收前保持未完成 |
+
+## 从源码复现
+
+在 database 仓库根目录，使用稳定 Rust 2024 工具链。实测 rustc 1.100.0。首次下载依赖需要联网。后续命令只依赖本地缓存，无需外部数据库或 GIS 服务。
+
+~~~powershell
+cargo fetch --locked
+./scripts/check.ps1 -Full
+./scripts/smoke.ps1 -Release
+~~~
+
+smoke.ps1 每次使用新的输出目录，在其中保留 live、backup、restored 三个库、evidence.jsonl、rain.png、rain.geojson、依赖清单 components.json 和 backup-manifest.json。也可用以下命令逐步运行。请选用新目录和不存在的输出文件。
+
+~~~powershell
+cargo build --release --locked --offline -p eonloci-cli
+$cli = ".\target\release\eonloci-cli.exe"
+$env:EONLOCI_DB = "data/demo"
+& $cli init
+& $cli doctor
+& $cli migrate
+& $cli import fixtures/rain --dry-run
+$batch = & $cli import fixtures/rain | ConvertFrom-Json
+& $cli publish $batch.version_id
+& $cli catalog
+& $cli describe $batch.version_id
+$result = & $cli query fixtures/rain/query.json | ConvertFrom-Json
+$result.rows
+& $cli verify $result.receipt_id
+& $cli query fixtures/rain/query.json --plan scan --csv
+& $cli sample $batch.version_id 110.025 30.075
+& $cli map fixtures/rain/query.json data/rain.png
+& $cli geojson fixtures/rain/query.json data/rain.geojson
+& $cli backup data/backup
+& $cli --db data/backup restore data/restored
+& $cli --db data/restored verify $result.receipt_id
+~~~
+
+配置优先级为 --db、EONLOCI_DB、data/local。成功退出 0，操作错误退出 2。目录被其他进程持有时报告 DATABASE_BUSY。不要手动删除锁文件。调试测试的故障注入使用退出码 86，发布构建不启用。错误时先读 stderr，保存源库，禁止用 init 覆盖已有数据。
+
+### 导入与查询
+
+- 以 [rain](../fixtures/rain) 为模板。manifest.json 指定数据集、版本、新批次键、预期父版本、坐标系与可选栅格。stations.csv、observations.csv 和 regions.geojson 为必填文件。可选 mapping.json 使用源列名到标准列名的映射。降雨单位 mm，最多三位小数，固定一小时累计。时间戳必须带偏移，查询窗最长 366 天，页长 1–1000。
+- 区域输入为 EPSG:4326 的 GeoJSON FeatureCollection，支持 Polygon、MultiPolygon、线及与站点表一致的点。区域有效期左闭右开，空间包含边界和洞边界，排除孔内。范围查询将 area 设为带 srid 和 bbox 的对象；历史区域查询改用 {"srid":4326,"region_id":"basin"}。
+- G0 仅支持北向上、单帧单波段、带 NoData 的无符号 8/16 位 GeoTIFF，最多 400 万像元。asset 存在时须提供 grid.tif，读入后保存像元和源摘要。渲染使用原始时次、固定 512×512 视窗与 16 像素留边。未实现通用地图服务器。
+- import 只暂存，publish 原子发布。相同批次与摘要可重试，修改输入须用新批次和版本。switch VERSION 切换已发布版本；drop-version 仅用于经确认可丢弃的非当前版本。回放不会自动改查最新版。
+- 普通 JSON 查询生成回执。next RECEIPT 继续固定版本的下一页，游标有效 15 分钟。verify RECEIPT 重算并核对摘要。revoke DATASET、grant DATASET 更新策略修订，先前回执失效。只读模式不写回执，不支持跨进程翻页。CSV 输出仅导出当前页。
+- 支持参数化 SELECT 子集。投影可为星号或已登记列，六个 AND 条件必须齐全，可换序。固定排序。依次绑定数据集、版本、矩形、开始、结束、雨量下界、页长。只接受严格类型的 JSON 参数数组。禁止多语句与任意执行。示例如下。
+
+~~~powershell
+$sql = 'SELECT station_id,rain_mm FROM observations WHERE dataset_id=$1 AND version_id=$2 AND bbox($3) AND observed_at >= $4 AND observed_at < $5 AND rain_mm > $6 ORDER BY observed_at,station_id,observation_id LIMIT $7'
+$params = '["00000000-0000-4000-8000-000000000001","00000000-0000-4000-8000-000000000002",[110,30,110.1,30.1],"2026-01-01T08:00:00Z","2026-01-01T09:00:00Z",30,100]'
+& $cli sql $sql $params
+~~~
+
+### 存储、备份及限制
+
+模式 0 为空库，migrate 升级到模式 1。升级前在独占状态制作独立备份，核对备份清单并试恢复到新目录。若迁移失败，保留原目录，使用匹配版本程序在新目录恢复备份，经 doctor、catalog 和 verify 成功后再切换 --db。发现校验错误时停止写入，不手工拼接日志和数据页。
+
+当前采用 8 KiB 槽页、32 帧只读缓存、单写全量页后像日志和双元数据槽。每次提交重写整个快照，包括回执写入。打开时将记录载入内存，拥有大型数据时内存开销高于文件大小。事务页集上限 256 MiB，单输入文件 64 MiB，单观测必须装入一页。大块元数据按片段存储。索引为快照批量构建的时间 B+ 树和空间 R 树，支持 reindex VERSION；不提供在线增量分裂。备份包含历史段，删除版本不等于安全擦除。
+
+--role admin、publisher、reader 是可信本机调用的角色约束，默认 admin。用户能选择角色，不能用它实现身份认证或隔离不可信用户。目录权限须由操作系统控制。禁止使用生产凭据、唯一副本或未经脱敏的数据。
+
+### 证据与复测
+
+- [集成测试](../apps/eonloci-cli/tests/p0.rs) 通过独立进程运行。覆盖发布前后重复打开、迁移锁、页损坏、错误 WAL 尾、撤权、小时窗口、孔洞、索引回退、换版分页、文件替换和恢复。中断点为 before、partial、append、synced、page、data、meta、reclaim。
+- [基准脚本](../scripts/benchmark.ps1) 生成 target/p0-results.jsonl 和 target/p0-usage.json。使用种子 42、10 万和 100 万条合成观测，两种分布、三种时间选择率、并发 1 与 8。每组预热 20 次、采样 200 次，重复 3 轮。对照扫描后再计时。
+- 该基准采用专用紧凑二进制块写入页引擎，重开后建立共享只读内存快照，再测时间索引路径。该专用基准本身没有测试百万条 CSV 整批发布、每次打开库、写回执或网络端到端性能。不能用它证明生产吞吐或把内存快照的并发读等同于多进程并发写。
+
+## 本地验收记录
+
+基线为本地 0.1.0-alpha.1 工作区，Windows x64，rustc 1.100.0。使用 Cargo.lock，未推送。调试构建 23 项通过（9 项单元、14 项集成），Release 构建 21 项通过，另两项强停测试只在调试构建启用。格式、Clippy 严格检查和工作区许可检查通过。单独修改 Maps 时选择 Maps 与 CLI，修改共享契约时选择七个包。
+
+| 清单范围 | 证据与边界 |
+| --- | --- |
+| P0-01 至 05、F01–F02 | example、domain 的 contract、core 的 topology 与合成夹具。输入顺序打乱后核对实际输出；用共享值对象约束输入，未建立独立契约 crate |
+| P0-06 至 10、F03–F04 | slots、pins、migration_lock_and_page_damage、schema_upgrade_interruption、crash_matrix、import_failures、mappings_and_assets、invalid_geometry_and_overlap。单进程独占，锁竞争返回忙；发布回执提供版本及代次 |
+| P0-11、11a、11b、12–14 | integration、spatial_temporal_index_and_cancellation、versions_and_cursor、expiry、backup_and_index_corruption。首次发布批量切分索引节点，时间叶层按物理顺序连续读取。计划中的更新式节点分裂尚无需要它的增量写路径 |
+| P0-16、F05–F07 | maps_and_backup、smoke.ps1 和 check.ps1。恢复后两次出图字节一致，七行样例重算摘要 eba701c3f705def58ae0770e56e34ca1c40792f771fec7003a52c073dba527d1。独立目录已验证，未把本机当作第二台机器 |
+| P0-11c 本机通过 | projection_and_replay 已覆盖参数绑定、列选择、条件重排、类型与非法语句。执行统计已有输入、候选、匹配、耗时，尚缺逐算子读页统计 |
+| P0-15 尚待验证 | 本地工作流通过，已测试锁竞争与取消。远程 Windows、Linux 工作流及跨进程读写争用持续测试尚未验收 |
+| P0-17 本机通过 | 已完成 72 组专用快照基准与超限后短查询恢复。缺少常规批量导入路径的同量级端到端验证。百万行合成样本不能视为支持百万条普通 CLI 导入 |
+| P0-18、F08 外部环境待验 | 本机 Debug 与 Release 均完成空目录演练。第二台空机、最终分发包审查和正式发布决定尚待完成 |
+
+本机基准总 CPU 时间 101.98 秒，峰值工作集 293515264 字节。百万行、时间选择率 1%、并发 8、首屏 100 行的 6 组热查询 P95 为 5.543–12.721 ms。此结果仅限上述采样程序和本机。原始数据由脚本生成，提交前应检查证据中不含用户路径或凭据。
+
+### 常规 CSV 导入与独立进程验证
+
+构建 Release 后执行 `cargo run --release --locked --offline --example p0_import -- ./target/release/eonloci-cli.exe`。固定六个合成站点，分别采用均匀与偏向 B 站的抽样。每种规模和分布各一次，包括导入、发布、全新 CLI 进程只读查询和扫描对照。各进程使用相同的本机文件系统缓存，不能视为物理冷盘测试。
+
+| 行数 | 站点分布 | 导入含发布（行/秒） | 重新打开并查询（毫秒） |
+| ---: | --- | ---: | ---: |
+| 100000 | 均匀 | 40019 | 610 |
+| 100000 | 偏向 B | 40936 | 884 |
+| 1000000 | 均匀 | 42517 | 7448 |
+| 1000000 | 偏向 B | 47995 | 4857 |
+
+目前每次启动都会载入完整快照，大库打开成本较高。下一步优先验证按需读页，再评估长连接服务。测试数据字段短，不能保证任意百万行文件均能在输入与页集限额内发布。
+
+### 便携包复测
+
+在 Windows x64 使用 PowerShell 7 运行 `./scripts/preview.ps1`，脚本将打包、输出 SHA-256、解压并调用 portable-check.ps1。新机器解压后直接执行 `.\portable-check.ps1`，无需安装 Rust。脚本保留新建的 run 目录和 log.jsonl。本版 Windows 包未签名，依赖清单及许可见 components.json 和 licenses 目录。

@@ -1,0 +1,60 @@
+name: P0
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - run: rustup component add rustfmt clippy
+      - run: cargo fetch --locked
+      - shell: pwsh
+        run: |
+          ./scripts/check.ps1 -Full
+          $maps = ./scripts/check.ps1 -PlanOnly -Changed middleware/maps/src/lib.rs
+          if (($maps -join ',') -ne 'eonloci-cli,eonloci-maps') { throw 'reverse dependencies' }
+          if ((./scripts/check.ps1 -PlanOnly -Changed crates/eonloci-domain/src/model.rs).Count -ne (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Count) { throw 'shared contract' }
+      - run: cargo test --release --locked --offline --workspace
+      - shell: pwsh
+        run: ./scripts/smoke.ps1 -Release
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/preview.ps1
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-bundle
+          path: target/EonLociDB-*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: synthetic-input-${{ matrix.os }}
+          path: fixtures/rain/
+  portable:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-bundle
+      - shell: pwsh
+        run: |
+          $zip = Get-Item EonLociDB-*.zip
+          (Get-FileHash $zip.FullName).Hash
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath unpacked
+          $test = Get-ChildItem unpacked -Recurse -Filter portable-check.ps1
+          if (@($test).Count -ne 1) { throw 'Expected one portable check' }
+          & $test.FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-evidence
+          path: unpacked/**/run-*/log.jsonl
+          if-no-files-found: error

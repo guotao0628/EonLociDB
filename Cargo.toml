@@ -1,9 +1,28 @@
 [workspace]
-members = ["crates/eonloci-domain", "apps/eonloci-cli"]
+members = ["crates/eonloci-domain","crates/eonloci-engine","crates/eonloci-core","middleware/connect","middleware/catalog","middleware/maps","apps/eonloci-cli"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.1.0-dev.1"
+version = "0.1.0-alpha.1"
 license = "Apache-2.0"
 publish = false
+
+[workspace.dependencies]
+chrono = { version="0.4", features=["serde"] }
+serde = {version="1",features=["derive"]}
+serde_json = {version="1",features=["float_roundtrip"]}
+anyhow = "1"
+uuid = {version="1",features=["v4"]}
+sha2 = "0.10"
+crc32fast = "1"
+csv = "1"
+geo = {version="0.31",default-features=false}
+png = "0.17"
+tiff = "0.11.3"
+eonloci-domain = { path = "crates/eonloci-domain" }
+eonloci-engine = { path = "crates/eonloci-engine" }
+eonloci-core = { path = "crates/eonloci-core" }
+eonloci-connect = { path = "middleware/connect" }
+eonloci-catalog = { path = "middleware/catalog" }
+eonloci-maps = { path = "middleware/maps" }

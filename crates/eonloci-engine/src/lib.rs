@@ -1,0 +1,349 @@
+//! Single-writer copy-on-checkpoint store. Logical records are independent of page slots.
+mod pool;
+use anyhow::{Context, Result, ensure};
+use crc32fast::hash;
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+pub const PAGE: usize = 8192;
+const END: usize = PAGE - 4;
+const MAX: usize = 256 * 1024 * 1024;
+pub type Records = BTreeMap<String, Vec<u8>>;
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Role {
+    Admin,
+    Publisher,
+    Reader,
+}
+pub struct Store {
+    root: PathBuf,
+    _lock: File,
+    id: [u8; 16],
+    pub generation: u64,
+    pub pages_read: u64,
+    pub role: Role,
+    poison: bool,
+}
+fn write_sync(p: &Path, bytes: &[u8]) -> Result<()> {
+    let mut f = File::create(p)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    Ok(())
+}
+fn read(p: &Path) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    File::open(p)?
+        .take(MAX as u64 + PAGE as u64 + 1)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() <= MAX + PAGE, "BUFFER_LIMIT");
+    Ok(data)
+}
+fn number(b: &[u8], off: usize) -> u64 {
+    u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
+}
+fn short(b: &[u8], off: usize) -> usize {
+    u16::from_le_bytes(b[off..off + 2].try_into().unwrap()) as usize
+}
+fn put(b: &mut [u8], off: usize, n: usize) {
+    b[off..off + 2].copy_from_slice(&(n as u16).to_le_bytes())
+}
+fn seal(b: &mut [u8]) {
+    let crc = hash(&b[..END]);
+    b[END..].copy_from_slice(&crc.to_le_bytes())
+}
+fn valid(b: &[u8]) -> bool {
+    b.len() == PAGE && hash(&b[..END]).to_le_bytes() == b[END..]
+}
+fn header(id: [u8; 16], seq: u64, n: u64) -> [u8; PAGE] {
+    let mut b = [0; PAGE];
+    b[..8].copy_from_slice(b"EONDB001");
+    b[8..24].copy_from_slice(&id);
+    b[24..32].copy_from_slice(&seq.to_le_bytes());
+    b[32..40].copy_from_slice(&n.to_le_bytes());
+    put(&mut b, 40, PAGE);
+    seal(&mut b);
+    b
+}
+fn encode(id: [u8; 16], seq: u64, rows: &Records) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    let mut p = header(id, seq, 0);
+    let (mut count, mut top) = (0, END);
+    for (key, data) in rows {
+        let size = 2 + key.len() + data.len();
+        ensure!(size <= END - 52, "ROW_TOO_LARGE");
+        if top < 52 + 4 * count + size {
+            put(&mut p, 42, count);
+            put(&mut p, 44, top);
+            seal(&mut p);
+            out.extend_from_slice(&p);
+            ensure!(out.len() < MAX, "WRITE_SET_FULL");
+            p = header(id, seq, (out.len() / PAGE) as u64);
+            count = 0;
+            top = END;
+        }
+        top -= size;
+        put(&mut p, 48 + 4 * count, top);
+        put(&mut p, 50 + 4 * count, size);
+        put(&mut p, top, key.len());
+        p[top + 2..top + 2 + key.len()].copy_from_slice(key.as_bytes());
+        p[top + 2 + key.len()..top + size].copy_from_slice(data);
+        count += 1;
+    }
+    put(&mut p, 42, count);
+    put(&mut p, 44, top);
+    seal(&mut p);
+    out.extend_from_slice(&p);
+    Ok(out)
+}
+fn decode(id: [u8; 16], seq: u64, bytes: &[u8]) -> Result<Records> {
+    ensure!(
+        !bytes.is_empty() && bytes.len().is_multiple_of(PAGE),
+        "TRUNCATED_PAGE"
+    );
+    let mut rows = Records::new();
+    for (i, p) in bytes.as_chunks::<PAGE>().0.iter().enumerate() {
+        decode_page(id, seq, i, p, &mut rows)?;
+    }
+    Ok(rows)
+}
+fn decode_page(id: [u8; 16], seq: u64, i: usize, p: &[u8], rows: &mut Records) -> Result<()> {
+    ensure!(
+        valid(p)
+            && p[..8] == *b"EONDB001"
+            && p[8..24] == id
+            && number(p, 24) == seq
+            && number(p, 32) == i as u64
+            && short(p, 40) == PAGE,
+        "CORRUPT_PAGE {i}"
+    );
+    let count = short(p, 42);
+    let mut end = END;
+    ensure!(48 + 4 * count <= short(p, 44), "BAD_SLOTS");
+    for j in 0..count {
+        let at = short(p, 48 + 4 * j);
+        let len = short(p, 50 + 4 * j);
+        ensure!(
+            len >= 2 && at >= 48 + 4 * count && at + len == end,
+            "BAD_SLOT"
+        );
+        let k = short(p, at);
+        ensure!(k + 2 <= len, "BAD_KEY");
+        let name = std::str::from_utf8(&p[at + 2..at + 2 + k])?.to_owned();
+        ensure!(
+            rows.insert(name, p[at + 2 + k..end].to_vec()).is_none(),
+            "DUPLICATE_KEY"
+        );
+        end = at;
+    }
+    ensure!(end == short(p, 44), "BAD_FREE_SPACE");
+    Ok(())
+}
+// Only debug builds can terminate at deterministic test boundaries.
+fn cut(name: &str) {
+    if cfg!(debug_assertions) && std::env::var("EON_TEST_CRASH").as_deref() == Ok(name) {
+        std::process::exit(86)
+    }
+}
+impl Store {
+    fn lock(root: &Path) -> Result<File> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(root.join("db.lock"))?;
+        file.try_lock().context("DATABASE_BUSY")?;
+        Ok(file)
+    }
+    pub fn create(root: &Path) -> Result<()> {
+        fs::create_dir_all(root)?;
+        let _guard = Self::lock(root)?;
+        ensure!(
+            fs::read_dir(root)?.all(|e| e.is_ok_and(|e| e.file_name() == "db.lock")),
+            "DIRECTORY_NOT_EMPTY"
+        );
+        let id = *uuid::Uuid::new_v4().as_bytes();
+        let bytes = encode(id, 0, &Records::new())?;
+        for i in 0..2 {
+            write_sync(&root.join(format!("data{i}")), &bytes)?;
+            write_sync(&root.join(format!("meta{i}")), &header(id, 0, 1))?;
+        }
+        write_sync(&root.join("wal"), &[])?;
+        write_sync(&root.join("identity"), &header(id, 0, 0))?;
+        Ok(())
+    }
+    pub fn open(root: &Path, role: Role) -> Result<(Self, Records)> {
+        let lock = Self::lock(root)?;
+        let b = read(&root.join("identity"))?;
+        ensure!(b.len() == PAGE, "CORRUPT_IDENTITY");
+        ensure!(&b[..8] == b"EONDB001", "UNSUPPORTED_FORMAT");
+        ensure!(valid(&b), "CORRUPT_IDENTITY");
+        let id = b[8..24].try_into().unwrap();
+        let mut metas = vec![];
+        for i in 0..2 {
+            let m = read(&root.join(format!("meta{i}")))?;
+            if valid(&m) {
+                ensure!(
+                    &m[..8] == b"EONDB001" && short(&m, 40) == PAGE,
+                    "UNSUPPORTED_FORMAT"
+                );
+                ensure!(m[8..24] == id, "FOREIGN_DATABASE");
+                metas.push((number(&m, 24), number(&m, 32)));
+            }
+        }
+        let (seq, pages) = metas.into_iter().max().context("CORRUPT_METADATA")?;
+        let mut db = Self {
+            root: root.into(),
+            _lock: lock,
+            id,
+            generation: seq,
+            pages_read: 0,
+            role,
+            poison: false,
+        };
+        let log = root.join("wal");
+        let wal = read(&log)?;
+        if !wal.is_empty() {
+            if wal.ends_with(b"COMMIT01") {
+                ensure!(wal.len() >= PAGE + 12, "CORRUPT_WAL");
+                let n = wal.len() - 12;
+                ensure!(
+                    hash(&wal[..n]).to_le_bytes() == wal[n..n + 4],
+                    "CORRUPT_WAL"
+                );
+                let next = number(&wal, 24);
+                ensure!(next == seq || Some(next) == seq.checked_add(1), "WAL_GAP");
+                let rows = decode(id, next, &wal[..n])?;
+                db.pages_read = (n / PAGE) as u64;
+                db.checkpoint(next, &wal[..n])?;
+                return Ok((db, rows));
+            }
+            // An incomplete append may contain a partial data page or a prefix of the trailer.
+            let (complete, tail) = wal.as_chunks::<PAGE>();
+            if let Some(first) = complete.first() {
+                let generation = number(first, 24);
+                ensure!(
+                    generation == seq || Some(generation) == seq.checked_add(1),
+                    "WAL_GAP"
+                );
+                for (i, page) in complete.iter().enumerate() {
+                    ensure!(
+                        valid(page)
+                            && page[8..24] == id
+                            && number(page, 24) == generation
+                            && number(page, 32) == i as u64,
+                        "CORRUPT_WAL"
+                    );
+                }
+            }
+            let magic = b"EONDB001";
+            let checksum = hash(&wal[..complete.len() * PAGE]).to_le_bytes();
+            let mut trailer = checksum.to_vec();
+            trailer.extend(b"COMMIT01");
+            ensure!(
+                tail.is_empty()
+                    || magic.starts_with(tail)
+                    || tail.starts_with(magic)
+                    || (!complete.is_empty() && trailer.starts_with(tail)),
+                "BAD_WAL_TAIL"
+            );
+            write_sync(&log, &[])?;
+        }
+        let file = File::open(root.join(format!("data{}", seq % 2)))?;
+        ensure!(
+            pages > 0
+                && pages <= (MAX / PAGE) as u64
+                && file.metadata()?.len() == pages * PAGE as u64,
+            "TRUNCATED_PAGE"
+        );
+        let mut pool = pool::Pool::new(file, 32);
+        let mut rows = Records::new();
+        for no in 0..pages {
+            let guard = pool.pin(no)?;
+            decode_page(id, seq, no as usize, &guard[..], &mut rows)?;
+            db.pages_read += 1;
+        }
+        Ok((db, rows))
+    }
+    fn checkpoint(&mut self, next: u64, data: &[u8]) -> Result<()> {
+        let slot = next % 2;
+        let mut f = File::create(self.root.join(format!("data{slot}")))?;
+        f.write_all(&data[..PAGE])?;
+        cut("page");
+        f.write_all(&data[PAGE..])?;
+        f.sync_all()?;
+        cut("data");
+        write_sync(
+            &self.root.join(format!("meta{slot}")),
+            &header(self.id, next, (data.len() / PAGE) as u64),
+        )?;
+        cut("meta");
+        // Mirror the durable generation before retiring the WAL. Either metadata slot can then be lost.
+        write_sync(
+            &self.root.join(format!("meta{}", 1 - slot)),
+            &header(self.id, next, (data.len() / PAGE) as u64),
+        )?;
+        write_sync(&self.root.join("wal"), &[])?;
+        cut("reclaim");
+        self.generation = next;
+        Ok(())
+    }
+    pub fn commit(&mut self, records: &Records) -> Result<()> {
+        ensure!(self.role != Role::Reader, "ACCESS_DENIED");
+        ensure!(!self.poison, "REOPEN_REQUIRED");
+        let seq = self
+            .generation
+            .checked_add(1)
+            .context("GENERATION_OVERFLOW")?;
+        let bytes = encode(self.id, seq, records)?;
+        self.poison = true;
+        cut("before");
+        let mut f = File::create(self.root.join("wal"))?;
+        f.write_all(&bytes[..PAGE / 2])?;
+        cut("partial");
+        f.write_all(&bytes[PAGE / 2..])?;
+        cut("append");
+        f.write_all(&hash(&bytes).to_le_bytes())?;
+        f.write_all(b"COMMIT01")?;
+        f.sync_all()?;
+        cut("synced");
+        self.checkpoint(seq, &bytes)?;
+        self.poison = false;
+        Ok(())
+    }
+    pub fn backup(&self, dest: &Path) -> Result<()> {
+        ensure!(!self.poison && self.role == Role::Admin, "ACCESS_DENIED");
+        fs::create_dir(dest)?;
+        for name in ["data0", "data1", "meta0", "meta1", "wal", "identity"] {
+            let data = read(&self.root.join(name))?;
+            write_sync(&dest.join(name), &data)?;
+        }
+        let (copy, _) = Self::open(dest, Role::Reader)?;
+        ensure!(copy.generation == self.generation, "BACKUP_MISMATCH");
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn slots() -> Result<()> {
+        let mut r = Records::new();
+        for n in 0..90 {
+            r.insert(n.to_string(), vec![5; 900]);
+        }
+        let mut p = encode([2; 16], 3, &r)?;
+        assert_eq!(decode([2; 16], 3, &p)?, r);
+        assert!(decode([0; 16], 3, &p).is_err());
+        p[50] ^= 1;
+        assert!(decode([2; 16], 3, &p).is_err());
+        p.pop();
+        assert!(decode([2; 16], 3, &p).is_err());
+        r.insert("x".into(), vec![0; PAGE]);
+        assert!(encode([2; 16], 3, &r).is_err());
+        Ok(())
+    }
+}

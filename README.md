@@ -4,19 +4,20 @@
 
 [中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English site](https://guotao0628.github.io/EonLociDB-website/en/) · [官网源码](https://github.com/guotao0628/EonLociDB-website) · [开发路线图](ROADMAP.md) · [Apache-2.0](LICENSE)
 
-**源码已公开，处于开发预览阶段。** 目前提供可离线运行的 Rust 查询示例及测试。持久化数据库、服务端和桌面端仍在规划中。
+**开发预览。** 当前工作区提供 Rust 单机页存储、事务恢复、受限 SQL、版本化降雨查询与本地地图预览。仅用于可信环境中的可再生样例。[首版验收、使用与限制](docs/P0_PREVIEW.md)
 
-EonLociDB is a Rust spatiotemporal database project for agents and GIS applications. The public preview runs a deterministic query on synthetic observations in memory. Persistent storage, a server and a desktop client are planned.
+EonLociDB is a Rust spatiotemporal database project for agents and GIS applications. The local development build includes page storage, recovery, versioned queries and offline maps. Use reproducible test data only.
 
 EonLociDB 计划参考 PostgreSQL、PostGIS 和 pgvector 的源码，用 Rust 独立实现关系数据库内核、空间计算和向量检索。运行时无需安装这三个项目。
 
 ## 快速开始 · Quick start
 
-安装支持 Rust 2024 的稳定工具链。克隆后可以离线运行。Use stable Rust with edition 2024 support. No external database or model key is required.
+安装支持 Rust 2024 的稳定工具链。首次构建先下载锁定依赖，之后可离线运行。Use stable Rust with edition 2024 support. No external database or model key is required.
 
 ```sh
 git clone https://github.com/guotao0628/EonLociDB.git
 cd EonLociDB
+cargo fetch --locked
 cargo test --workspace --locked --offline
 cargo run --locked --offline -p eonloci-cli -- example
 ```
@@ -28,11 +29,15 @@ B 16:00 46 mm
 C 16:00 32 mm
 ```
 
-## 长期开源维护
+At 16:00 only B and C exceed 30 mm inside the watershed. The tests cover missing values, the strict threshold, spatial boundaries and the observation hour.
 
-EonLociDB 作为独立开源数据库长期维护。数据库可独立安装和使用，不要求 GeoAgent Studio 账号或商业授权。GeoAgent Studio 是独立应用产品，教育版免费，企业版收费。应用分版不改变数据库许可证。
+## 长期开源维护 · Open-source maintenance
 
-自研代码采用 [Apache-2.0](LICENSE)。当前仓库保持私有，产品可安装、测试可复现、第三方许可核查完成后，再单独决定公开时间。请勿提交真实观测位置、访问密钥、客户数据或未经许可的第三方资产。At 16:00 only B and C exceed 30 mm inside the watershed. Tests cover missing values, the strict threshold, spatial boundaries and the observation hour.
+EonLociDB 与 Maps、Connect、Catalog、Compute、Events、Cube、Exchange、Routing、Scene 九大中间件的自研代码全部采用 [Apache-2.0](LICENSE)。规划采用统一源码仓库，按组件构建、测试与发布。Connect、Catalog、Maps 已有本地原型，其他组件仍在规划中。
+
+All original code for EonLociDB and its nine planned middleware components is covered by Apache-2.0. The proposed workspace supports separate builds and releases.
+
+EonLociDB 作为独立开源数据库长期维护。设计目标是让数据库独立安装和使用，不要求 GeoAgent Studio 账号或商业授权。GeoAgent Studio 是独立应用产品，教育版免费，企业版收费。应用分版不改变数据库许可证。
 
 ## 开发路线图 · Roadmap
 
