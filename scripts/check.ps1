@@ -1,6 +1,7 @@
 param([string[]]$Changed = @(), [switch]$PlanOnly, [switch]$Full)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
+$null = & "$PSScriptRoot/version.ps1"
 $metadata = cargo metadata --no-deps --locked --offline --format-version 1 | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'metadata' }
 $packages = $metadata.packages

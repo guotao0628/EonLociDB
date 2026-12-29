@@ -3,6 +3,8 @@
 维护者：郭涛 · [guotao3s@163.com](mailto:guotao3s@163.com)
 [执行清单](BACKLOG.md) · [技术选型](TECHNICAL_ROADMAP.md) · [契约](DATA_AND_API.md) · [产品架构](../ARCHITECTURE.md)
 
+发布执行[版本更新规约](VERSIONING.md)，包含小版本递增、验收、官网同步和回退。
+
 ## 1. 工期和范围
 
 统一清单共 79 项。以下工期表仅为原 52 项基线，不能用作整套产品交付日期。新增 27 项在完成首个可运行样例后按实现、集成、故障恢复和维护成本分别估算。

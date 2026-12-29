@@ -8,6 +8,7 @@ pub(super) struct Pool {
     file: File,
     frames: BTreeMap<u64, Rc<[u8; PAGE]>>,
     capacity: usize,
+    pub hits: u64,
 }
 impl Pool {
     pub(super) fn new(file: File, capacity: usize) -> Self {
@@ -15,10 +16,12 @@ impl Pool {
             file,
             frames: BTreeMap::new(),
             capacity,
+            hits: 0,
         }
     }
     pub(super) fn pin(&mut self, no: u64) -> Result<Rc<[u8; PAGE]>> {
         if let Some(frame) = self.frames.get(&no) {
+            self.hits += 1;
             return Ok(frame.clone());
         }
         if self.frames.len() >= self.capacity {

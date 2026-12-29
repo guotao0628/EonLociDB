@@ -34,6 +34,9 @@ pub struct Store {
     pub pages_read: u64,
     pub role: Role,
     poison: bool,
+    pool: Option<pool::Pool>,
+    pub total_pages: u64,
+    partial: bool,
 }
 fn write_sync(p: &Path, bytes: &[u8]) -> Result<()> {
     let mut f = File::create(p)?;
@@ -184,6 +187,9 @@ impl Store {
         Ok(())
     }
     pub fn open(root: &Path, role: Role) -> Result<(Self, Records)> {
+        Self::open_mode(root, role, false)
+    }
+    pub fn open_mode(root: &Path, role: Role, partial: bool) -> Result<(Self, Records)> {
         let lock = Self::lock(root)?;
         let b = read(&root.join("identity"))?;
         ensure!(b.len() == PAGE, "CORRUPT_IDENTITY");
@@ -211,6 +217,9 @@ impl Store {
             pages_read: 0,
             role,
             poison: false,
+            pool: None,
+            total_pages: pages,
+            partial,
         };
         let log = root.join("wal");
         let wal = read(&log)?;
@@ -227,6 +236,7 @@ impl Store {
                 let rows = decode(id, next, &wal[..n])?;
                 db.pages_read = (n / PAGE) as u64;
                 db.checkpoint(next, &wal[..n])?;
+                db.total_pages = db.pages_read;
                 return Ok((db, rows));
             }
             // An incomplete append may contain a partial data page or a prefix of the trailer.
@@ -269,12 +279,59 @@ impl Store {
         );
         let mut pool = pool::Pool::new(file, 32);
         let mut rows = Records::new();
+        if partial {
+            db.pool = Some(pool);
+            return Ok((db, rows));
+        }
         for no in 0..pages {
             let guard = pool.pin(no)?;
             decode_page(id, seq, no as usize, &guard[..], &mut rows)?;
             db.pages_read += 1;
         }
         Ok((db, rows))
+    }
+    pub fn paged(&self) -> bool {
+        self.pool.is_some()
+    }
+    pub fn hits(&self) -> u64 {
+        self.pool.as_ref().map_or(0, |p| p.hits)
+    }
+    fn page(&mut self, no: u64) -> Result<Records> {
+        let pool = self.pool.as_mut().context("NOT_PAGED")?;
+        let hits = pool.hits;
+        let p = pool.pin(no)?;
+        if hits == pool.hits {
+            self.pages_read += 1
+        }
+        let mut rows = Records::new();
+        decode_page(self.id, self.generation, no as usize, &p[..], &mut rows)?;
+        Ok(rows)
+    }
+    // The encoder visits sorted keys. Seek the first page ending at or after lo.
+    pub fn range(&mut self, lo: &str, hi: &str) -> Result<Records> {
+        ensure!(lo < hi && self.paged(), "INVALID_RANGE");
+        let (mut left, mut right) = (0, self.total_pages);
+        while left < right {
+            let mid = (left + right) / 2;
+            let page = self.page(mid)?;
+            if page.last_key_value().is_some_and(|(k, _)| k.as_str() >= lo) {
+                right = mid
+            } else {
+                left = mid + 1
+            }
+        }
+        let mut rows = Records::new();
+        for no in left..self.total_pages {
+            for (k, v) in self.page(no)? {
+                if k.as_str() >= hi {
+                    return Ok(rows);
+                }
+                if k.as_str() >= lo {
+                    ensure!(rows.insert(k, v).is_none(), "DUPLICATE_KEY")
+                }
+            }
+        }
+        Ok(rows)
     }
     fn checkpoint(&mut self, next: u64, data: &[u8]) -> Result<()> {
         let slot = next % 2;
@@ -300,6 +357,7 @@ impl Store {
         Ok(())
     }
     pub fn commit(&mut self, records: &Records) -> Result<()> {
+        ensure!(!self.partial, "PARTIAL_COMMIT");
         ensure!(self.role != Role::Reader, "ACCESS_DENIED");
         ensure!(!self.poison, "REOPEN_REQUIRED");
         let seq = self
@@ -322,12 +380,57 @@ impl Store {
         self.poison = false;
         Ok(())
     }
+    fn receipt_path(&self, key: &str) -> Result<PathBuf> {
+        ensure!(
+            key.len() == 32 && key.bytes().all(|c| c.is_ascii_hexdigit()),
+            "BAD_RECEIPT"
+        );
+        Ok(self.root.join(format!("{key}.receipt")))
+    }
+    pub fn save_receipt(&self, key: &str, bytes: &[u8]) -> Result<()> {
+        ensure!(self.role != Role::Reader && !self.poison, "ACCESS_DENIED");
+        let path = self.receipt_path(key)?;
+        let tmp = path.with_extension("pending");
+        let mut f = OpenOptions::new().create_new(true).write(true).open(&tmp)?;
+        f.write_all(&self.id)?;
+        f.write_all(bytes)?;
+        f.write_all(&hash(bytes).to_le_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(tmp, path)?;
+        Ok(())
+    }
+    pub fn receipt(&self, key: &str) -> Result<Vec<u8>> {
+        let path = self.receipt_path(key)?;
+        ensure!(
+            fs::symlink_metadata(&path)
+                .context("RECEIPT_NOT_FOUND")?
+                .is_file(),
+            "BAD_RECEIPT"
+        );
+        let b = read(&path)?;
+        ensure!(
+            b.len() >= 20
+                && b[..16] == self.id
+                && hash(&b[16..b.len() - 4]).to_le_bytes() == b[b.len() - 4..],
+            "BAD_RECEIPT"
+        );
+        Ok(b[16..b.len() - 4].to_vec())
+    }
     pub fn backup(&self, dest: &Path) -> Result<()> {
         ensure!(!self.poison && self.role == Role::Admin, "ACCESS_DENIED");
         fs::create_dir(dest)?;
         for name in ["data0", "data1", "meta0", "meta1", "wal", "identity"] {
             let data = read(&self.root.join(name))?;
             write_sync(&dest.join(name), &data)?;
+        }
+        for item in fs::read_dir(&self.root)? {
+            let item = item?;
+            let name = item.file_name();
+            if let Some(key) = name.to_str().and_then(|n| n.strip_suffix(".receipt")) {
+                self.receipt(key)?;
+                write_sync(&dest.join(&name), &read(&item.path())?)?;
+            }
         }
         let (copy, _) = Self::open(dest, Role::Reader)?;
         ensure!(copy.generation == self.generation, "BACKUP_MISMATCH");
@@ -366,4 +469,33 @@ mod tests {
         assert!(encode([2; 16], 3, &r).is_err());
         Ok(())
     }
+}
+
+#[test]
+fn partial_pages_never_commit() -> Result<()> {
+    let t = tempfile::tempdir()?;
+    Store::create(t.path())?;
+    let (mut db, _) = Store::open(t.path(), Role::Admin)?;
+    let rows: Records = (0..128)
+        .map(|i| (format!("{i:04}"), vec![1; 6000]))
+        .collect();
+    db.commit(&rows)?;
+    drop(db);
+    let (mut db, empty) = Store::open_mode(t.path(), Role::Admin, true)?;
+    assert!(db.commit(&empty).is_err());
+    for (lo, hi) in [
+        ("0000", "0001"),
+        ("0050", "0058"),
+        ("0127", "9999"),
+        ("9998", "9999"),
+    ] {
+        assert_eq!(
+            db.range(lo, hi)?,
+            rows.range(lo.to_owned()..hi.to_owned())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        );
+    }
+    assert!(db.pages_read < 64 && db.hits() > 0);
+    Ok(())
 }

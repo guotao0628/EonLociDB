@@ -2,7 +2,7 @@
 
 按地点、时间、数据版本和访问权限查询观测与地理资产，让地图、计算任务和智能体回答都能追溯到同一批数据。
 
-[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English site](https://guotao0628.github.io/EonLociDB-website/en/) · [官网源码](https://github.com/guotao0628/EonLociDB-website) · [开发路线图](ROADMAP.md) · [Apache-2.0](LICENSE)
+[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English site](https://guotao0628.github.io/EonLociDB-website/en/) · [官网源码](https://github.com/guotao0628/EonLociDB-website) · [版本更新规约](docs/VERSIONING.md) · [开发路线图](ROADMAP.md) · [Apache-2.0](LICENSE)
 
 **开发预览。** 当前工作区提供 Rust 单机页存储、事务恢复、受限 SQL、版本化降雨查询与本地地图预览。仅用于可信环境中的可再生样例。[首版验收、使用与限制](docs/P0_PREVIEW.md)
 

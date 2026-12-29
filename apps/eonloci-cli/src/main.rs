@@ -74,6 +74,10 @@ fn execute() -> Result<()> {
     let mut db = env::var_os("EONLOCI_DB")
         .map(PathBuf::from)
         .unwrap_or_else(|| "data/local".into());
+    if env::args().nth(1).as_deref() == Some("--version") {
+        println!("EonLociDB {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let mut args = env::args().skip(1);
     let mut pos = vec![];
     let mut role = Role::Admin;
@@ -138,8 +142,11 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
         Store::create(&db)?;
     }
     let opened = std::time::Instant::now();
-    let mut d = Db::open(&db, role)?;
-    let open_us = opened.elapsed().as_micros();
+    let mut d = Db::open(
+        &db,
+        role,
+        matches!(cmd, "query" | "sql" | "verify" | "next" | "map" | "geojson"),
+    )?;
     if matches!(cmd, "init" | "migrate") {
         d.migrate()?
     }
@@ -246,15 +253,22 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 }
                 _ => read_query(arg(1)?)?,
             };
-            let s = d.resolve(&mut q)?;
+            let s = d.resolve(&mut q, plan)?;
+            let open_us = opened.elapsed().as_micros();
             let cancel = AtomicBool::new(false);
-            let (mut page, stats) = if matches!(plan, Plan::Scan) {
+            let (mut page, mut stats) = if matches!(plan, Plan::Scan) {
                 run(&s, &q, offset, Plan::Scan, &cancel)?
             } else if let Some(ix) = d.index(&s) {
                 run(&Indexed(&s, &ix), &q, offset, plan, &cancel)?
             } else {
                 run(&s, &q, offset, Plan::Scan, &cancel)?
             };
+            stats.input = d
+                .dir
+                .counts
+                .get(&s.manifest.version_id)
+                .copied()
+                .unwrap_or(stats.input);
             let mut projected = serde_json::to_value(&page)?;
             if !fields.is_empty() {
                 ensure!(!csv, "PROJECTION_REQUIRES_JSON");
@@ -291,21 +305,24 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             let mut id = None;
             let next = page.truncated.then_some(offset + q.limit);
             if role != Role::Reader {
-                let key = uuid::Uuid::new_v4().to_string();
-                d.dir.receipts.insert(
-                    key.clone(),
-                    Receipt {
-                        fields,
-                        query: q,
-                        offset,
-                        digest: digest.clone(),
-                        policy: d.dir.policy,
-                        expiry: now()? + 900,
-                        principal: format!("{role:?}"),
-                        next,
-                    },
-                );
-                d.save()?;
+                let uuid = uuid::Uuid::new_v4();
+                let key = uuid.to_string();
+                d.store.save_receipt(
+                    &uuid.simple().to_string(),
+                    &serde_json::to_vec(&(
+                        &key,
+                        Receipt {
+                            fields,
+                            query: q,
+                            offset,
+                            digest: digest.clone(),
+                            policy: d.dir.policy,
+                            expiry: now()? + 900,
+                            principal: format!("{role:?}"),
+                            next,
+                        },
+                    ))?,
+                )?;
                 id = Some(key)
             } else {
                 page.warnings.push("READ_ONLY_NO_RECEIPT".into())
@@ -316,6 +333,9 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             out["receipt_id"] = json!(id);
             out["next_cursor"] = json!(next.and(id));
             out["stats"] = json!(stats);
+            out["stats"]["database_pages"] = json!(d.store.total_pages);
+            out["stats"]["cache_hits"] = json!(d.store.hits());
+            out["stats"]["loaded_rows"] = json!(s.observations.len());
             out["stats"]["operators"] = json!([{"name":"load_snapshot","pages":d.store.pages_read,"micros":open_us},{"name":"access","pages":0,"input":stats.input,"output":stats.candidates,"micros":stats.access_us},{"name":"predicate","pages":0,"rejected":stats.candidates-stats.matched,"micros":stats.predicate_us},{"name":"order_limit","pages":0,"output":out["rows"].as_array().map_or(0,Vec::len),"micros":stats.order_us}]);
             out["request_id"] = json!(uuid::Uuid::new_v4().to_string());
             print_json(out)

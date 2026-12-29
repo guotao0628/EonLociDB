@@ -491,3 +491,53 @@ fn simultaneous_reader_writer() {
     assert_eq!(a["stats"]["operators"][2]["rejected"], 4);
     assert_eq!(a["stats"]["matched"], 2);
 }
+
+#[test]
+fn selective_pages_and_receipts() {
+    let input = tempfile::tempdir().unwrap();
+    copy_fixture(input.path());
+    let mut csv = String::from(
+        "observation_id,station_id,observed_at,period_seconds,rain_mm,unit,quality,source_id\n",
+    );
+    for i in 0..10000 {
+        let hour = if i % 50 == 0 { 16 } else { 12 };
+        csv.push_str(&format!(
+            "{i},B,2026-01-01T{hour}:00:00+08:00,3600,41,mm,valid,{i}\n"
+        ));
+    }
+    fs::write(input.path().join("observations.csv"), csv).unwrap();
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path();
+    call(db, &["init"]);
+    call(db, &["import", input.path().to_str().unwrap()]);
+    let before = call(db, &["publish", V]);
+    let scan = call(db, &["query", Q, "--plan", "scan"]);
+    for plan in ["time", "both", "space"] {
+        let r = call(db, &["query", Q, "--plan", plan]);
+        assert_eq!(scan["digest"], r["digest"]);
+        assert_eq!(r["stats"]["input"], 10000);
+        if plan != "space" {
+            assert!(r["stats"]["loaded_rows"].as_u64().unwrap() <= 512);
+            assert!(
+                r["stats"]["operators"][0]["pages"].as_u64().unwrap() * 2
+                    < r["stats"]["database_pages"].as_u64().unwrap()
+            );
+        }
+    }
+    let mut q = read_json(&root().join(Q));
+    q["time"] = json!({"from":"2027-01-01T00:00:00Z","until":"2027-01-01T01:00:00Z"});
+    let file = input.path().join("empty.json");
+    write_json(&file, &q);
+    let empty = call(db, &["query", file.to_str().unwrap()]);
+    assert_eq!(empty["stats"]["loaded_rows"], 0);
+    assert_eq!(
+        empty["digest"],
+        call(db, &["query", file.to_str().unwrap(), "--plan", "scan"])["digest"]
+    );
+    assert_eq!(before["generation"], call(db, &["doctor"])["generation"]);
+    let id = scan["receipt_id"].as_str().unwrap();
+    assert_eq!(call(db, &["verify", id])["digest"], scan["digest"]);
+    fs::write(db.join(format!("{}.receipt", id.replace('-', ""))), b"bad").unwrap();
+    err(db, &["verify", id], "BAD_RECEIPT");
+    err(db, &["verify", "../identity"], "RECEIPT_NOT_FOUND");
+}
