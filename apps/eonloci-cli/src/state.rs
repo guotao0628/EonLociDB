@@ -232,6 +232,20 @@ impl Db {
         );
         Ok(())
     }
+    pub fn metadata(&mut self, v: &str, need_count: bool) -> Result<(Snapshot, usize)> {
+        ensure!(self.dir.published.contains(v), "VERSION_GONE");
+        let count = self.dir.counts.get(v).copied();
+        if self.store.paged() {
+            self.records.clear();
+            self.fetch(&format!("snapshot/{v}"))?;
+            if need_count && count.is_none() {
+                self.fetch(&format!("obs/{v}"))?;
+            }
+        }
+        let s = self.get(v)?;
+        let rows = count.unwrap_or(s.observations.len());
+        Ok((s, rows))
+    }
     pub fn resolve(&mut self, q: &mut QueryV1, plan: eonloci_core::Plan) -> Result<Snapshot> {
         q.validate()?;
         self.allowed(&q.dataset_id)?;

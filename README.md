@@ -4,9 +4,9 @@
 
 [中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English site](https://guotao0628.github.io/EonLociDB-website/en/) · [官网源码](https://github.com/guotao0628/EonLociDB-website) · [版本更新规约](docs/VERSIONING.md) · [开发路线图](ROADMAP.md) · [Apache-2.0](LICENSE)
 
-**开发预览。** 当前工作区提供 Rust 单机页存储、事务恢复、受限 SQL、版本化降雨查询与本地地图预览。仅用于可信环境中的可再生样例。[首版验收、使用与限制](docs/P0_PREVIEW.md)
+**v0.1.0 单机 CLI 正式版。** 当前工作区提供 Rust 单机页存储、事务恢复、受限 SQL、版本化降雨查询与本地地图预览。仅用于可信环境中的可再生样例。[首版验收、使用与限制](docs/P0_PREVIEW.md)
 
-EonLociDB is a Rust spatiotemporal database project for agents and GIS applications. The local development build includes page storage, recovery, versioned queries and offline maps. Use reproducible test data only.
+EonLociDB is a Rust spatiotemporal database project for agents and GIS applications. The v0.1.0 local CLI includes page storage, recovery, versioned queries and offline maps. Use reproducible test data only.
 
 EonLociDB 计划参考 PostgreSQL、PostGIS 和 pgvector 的源码，用 Rust 独立实现关系数据库内核、空间计算和向量检索。运行时无需安装这三个项目。
 

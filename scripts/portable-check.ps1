@@ -1,4 +1,4 @@
-# Run from the root of an extracted Windows x64 preview. No Cargo or network needed.
+# Run from the root of an extracted Windows x64 bundle. No Cargo or network needed.
 $ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 $exe=Join-Path $PSScriptRoot 'eonloci-cli.exe'

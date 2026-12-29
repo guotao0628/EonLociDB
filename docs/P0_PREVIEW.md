@@ -1,4 +1,17 @@
-# P0 单机开发预览与首版发布清单
+# EonLociDB v0.1.0 单机 CLI
+
+## 升级和回退
+
+正式版限定为可信单机、单写、可再生输入的本地工作流。格式和 schema 保持 1，旧库无需转换。停止写入，用旧 CLI 执行 backup 到新目录并保留原始输入。用新 CLI 从备份 restore 到独立目录，依次执行 doctor、migrate、verify 旧回执和查询对照。旧大版本可选用 reindex 建立块摘要。回退时使用旧程序恢复升级前备份，核对 doctor 和原回执。旧程序无法读取新式独立回执，不要直接用旧版覆盖升级后的库。
+
+在仓库运行 ./scripts/upgrade.ps1 -Previous 旧程序路径 -Candidate 新程序路径 可用合成样例重现。beta.1 和 rc.1 为内部验证构建，分别以发布的 alpha.1 和 alpha.2 Windows 程序建库，完成升级、回执复核、恢复和旧版回退。两版均通过 26 项调试测试、24 项 Release 测试和三轮 13 项集成复测。rc.1 另通过便携包解压自检。
+
+| 内部 Windows x64 构建 | 本地 CLI SHA-256 |
+| --- | --- |
+| beta.1 | 62A4C4DF0B9E26C36231FF33484D7F81AD92BC59B1ED8DDABD406F13DED7221D |
+| rc.1 | E9ED66AAC1B29F40A4A5A0115C6EE90F86AA35D6FBA2EB95B95308144FBEEC6C |
+
+正式 ZIP 摘要以 [GitHub Releases](https://github.com/guotao0628/EonLociDB/releases/tag/v0.1.0) 的 SHA256SUMS.txt 为准。
 
 ## alpha.2 按需读取
 
@@ -6,7 +19,7 @@ query、sql、map、geojson、next 和 verify 按版本读页。页内校验只�
 
 本地 Windows Release 单次运行 p0_import，在百万条合成观测、1% 时间窗下，两种分布均加载 10048 条，数据页读取 226 次（总页数 20110 和 20111），新进程查询分别为 42 和 32 ms，四组查询摘要均与扫描一致。未清空系统缓存，不作为延迟保证。stats.database_pages 为活动文件页数，operators[0].pages 为数据页缓存未命中次数，loaded_rows 为解码观测数。下文保留首版基线。
 
-本版为 **v0.1.0-alpha.2**，面向开发者的单机预览。实际发行状态以 GitHub Releases 为准。
+本版为 **v0.1.0**，面向开发者的单机 CLI 正式版。实际发行状态以 GitHub Releases 为准。
 
 ## 首版交付边界
 
@@ -19,7 +32,7 @@ query、sql、map、geojson、next 和 verify 按版本读页。页内校验只�
 | 数据安全 | 进程中断恢复测试已覆盖八个切点。仅限可再生数据。已复查最终构建的迁移和备份恢复，保留原始输入。未做物理断电、硬件故障或多用户对抗测试 |
 | 构建验证 | 本机运行格式检查、Clippy、单元与集成测试。工作流已写入仓库，Windows 和 Ubuntu 均通过。仅声明通过的平台 |
 | 发行审查 | 核查提交差异、敏感数据、锁定依赖的许可证、再分发声明与制品清单。确定支持范围后更新版本、变更说明、源码对应提交、二进制与 SHA-256。签名状态须披露 |
-| 发布操作 | 已在 GitHub 发布预览版，两个公开下载均已回读验证 |
+| 发布操作 | 发布后须核对 ZIP 与 SHA256SUMS.txt |
 
 ## 从源码复现
 

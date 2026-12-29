@@ -11,4 +11,7 @@ foreach ($package in $packages) {
 $entry=Get-Content CHANGELOG.md | Where-Object { $_ -match '^## ' } | Select-Object -First 1
 if (!$entry -or ($entry -split '\s+')[1] -cne "v$version") { throw 'Missing release notes' }
 if ($env:GITHUB_REF_TYPE -eq 'tag' -and $Tag -cne "v$version") { throw 'Tag mismatch' }
+. "$PSScriptRoot/version-step.ps1"
+$prior=Get-Content CHANGELOG.md | Where-Object { $_ -match '^## v' } | Select-Object -Skip 1 -First 1
+if (!$prior -or !(Test-VersionStep ($prior -split '\s+')[1] $version)) { throw 'Invalid version step' }
 return $version

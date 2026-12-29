@@ -145,7 +145,18 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
     let mut d = Db::open(
         &db,
         role,
-        matches!(cmd, "query" | "sql" | "verify" | "next" | "map" | "geojson"),
+        matches!(
+            cmd,
+            "query"
+                | "sql"
+                | "verify"
+                | "next"
+                | "map"
+                | "geojson"
+                | "sample"
+                | "catalog"
+                | "describe"
+        ),
     )?;
     if matches!(cmd, "init" | "migrate") {
         d.migrate()?
@@ -200,7 +211,7 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 q.validate()?;
             }
             let mut items = vec![];
-            for (dataset, v) in &d.dir.current {
+            for (dataset, v) in &d.dir.current.clone() {
                 if d.allowed(dataset).is_err() {
                     continue;
                 }
@@ -211,19 +222,26 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                     .as_ref()
                     .and_then(|q| q.version_id.as_ref())
                     .unwrap_or(v);
-                let s = d.get(version)?;
+                let (s, count) = d.metadata(version, true)?;
                 ensure!(s.manifest.dataset_id == *dataset, "VERSION_GONE");
-                items.push(eonloci_catalog::describe(
+                let mut item = eonloci_catalog::describe(
                     &s,
                     query.as_ref().and_then(|q| q.area.bbox),
                     query.as_ref().map(|q| &q.time),
-                ))
+                );
+                item["observations"] = json!(count);
+                items.push(item)
             }
             print_json(json!(items))
         }
-        "describe" => print_json(eonloci_catalog::describe(&d.get(arg(1)?)?, None, None)),
+        "describe" => {
+            let (s, count) = d.metadata(arg(1)?, true)?;
+            let mut item = eonloci_catalog::describe(&s, None, None);
+            item["observations"] = json!(count);
+            print_json(item)
+        }
         "sample" => {
-            let s = d.get(arg(1)?)?;
+            let (s, _) = d.metadata(arg(1)?, false)?;
             let r = s.raster.context("MISSING_ASSET")?;
             let value = r.sample([arg(2)?.parse()?, arg(3)?.parse()?])?;
             print_json(

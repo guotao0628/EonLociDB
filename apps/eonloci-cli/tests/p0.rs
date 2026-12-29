@@ -511,6 +511,8 @@ fn selective_pages_and_receipts() {
     call(db, &["init"]);
     call(db, &["import", input.path().to_str().unwrap()]);
     let before = call(db, &["publish", V]);
+    assert_eq!(call(db, &["catalog"])[0]["observations"], 10000);
+    assert_eq!(call(db, &["describe", V])["observations"], 10000);
     let scan = call(db, &["query", Q, "--plan", "scan"]);
     for plan in ["time", "both", "space"] {
         let r = call(db, &["query", Q, "--plan", plan]);

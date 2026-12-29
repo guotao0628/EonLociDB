@@ -2,6 +2,15 @@ param([string[]]$Changed = @(), [switch]$PlanOnly, [switch]$Full)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $null = & "$PSScriptRoot/version.ps1"
+. "$PSScriptRoot/version-step.ps1"
+foreach ($pair in @('0.1.0-alpha.2 0.1.0-alpha.3','0.1.0-alpha.3 0.1.0-beta.1','0.1.0-beta.1 0.1.0-rc.1','0.1.0-rc.1 0.1.0','0.1.0 0.1.1','0.1.1 0.2.0-alpha.1')) {
+    $steps=$pair.Split(' ')
+    if (!(Test-VersionStep $steps[0] $steps[1])) { throw $pair }
+}
+foreach ($pair in @('0.1.0-alpha.2 0.1.0','0.1.0-alpha.2 0.1.0-alpha.4','0.1.0-beta.1 0.1.0-rc.2','0.1.0 0.1.0','0.1.0 0.0.9','0.1.0 0.1.2')) {
+    $steps=$pair.Split(' ')
+    if (Test-VersionStep $steps[0] $steps[1]) { throw $pair }
+}
 $metadata = cargo metadata --no-deps --locked --offline --format-version 1 | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'metadata' }
 $packages = $metadata.packages
