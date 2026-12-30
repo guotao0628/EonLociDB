@@ -1,20 +1,40 @@
-# EonLociDB · 面向智能体与地理应用的时空数据库
+# EonLociDB · 时空数据库 / Spatiotemporal database
 
-按地点、时间、数据版本和访问权限查询观测与地理资产，让地图、计算任务和智能体回答都能追溯到同一批数据。
+EonLociDB 是面向智能体与地理应用的时空数据库。单机 CLI 支持导入观测、按时空范围查询、核验结果来源和恢复备份。
 
-[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English site](https://guotao0628.github.io/EonLociDB-website/en/) · [官网源码](https://github.com/guotao0628/EonLociDB-website) · [开发路线图](ROADMAP.md) · [Apache-2.0](LICENSE)
+EonLociDB is a spatiotemporal database for AI agents and geospatial applications. The local CLI imports observations, filters by place and time, verifies results and restores backups.
 
-**v0.1.1 单机 CLI 正式版。** 提供单机页存储、事务恢复、受限 SQL、版本化降雨查询与本地地图预览。仅用于可信环境中的可再生样例。[首版验收、使用与限制](docs/P0_PREVIEW.md)
+**v0.1.1 单机 CLI 正式版 · Stable local CLI**
+[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English](https://guotao0628.github.io/EonLociDB-website/en/) · [Windows x64](https://guotao0628.github.io/EonLociDB-website/downloads/) · [Release notes](https://github.com/guotao0628/EonLociDB/releases/tag/v0.1.1) · [Apache-2.0](LICENSE) · [官网源码 / Website](https://github.com/guotao0628/EonLociDB-website)
 
-EonLociDB is a spatiotemporal database for agents and GIS applications. The v0.1.1 local CLI includes page storage, recovery, versioned queries and offline maps. Use reproducible test data only.
+限可信单用户环境和可重建数据。Windows x64 便携包未签名，Linux 仅验证了源码构建。请勿用于生产、多用户托管或唯一数据副本。
 
-## 快速开始 · Quick start
+Use reproducible data in a trusted single-user environment. The Windows x64 ZIP is unsigned. Linux is source-tested only. Keep original data separately. Production and multi-user hosting are unsupported.
+
+## Windows x64 · 便携包 / Portable CLI
+
+[下载 ZIP / Download](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.1/EonLociDB-v0.1.1-windows-x86_64.zip) · [SHA256SUMS.txt](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.1/SHA256SUMS.txt)
+
+在 PowerShell 7 中核对摘要，匹配后解压，在解压目录运行自检。Compare the SHA-256 digest in PowerShell 7. Extract only after it matches, then run the self-test inside the extracted directory.
+
+~~~powershell
+Get-FileHash EonLociDB-v0.1.1-windows-x86_64.zip -Algorithm SHA256
+~~~
+
+~~~powershell
+.\portable-check.ps1
+~~~
+
+自检涵盖建库、导入、发布、查询、地图输出和备份恢复。The self-test covers creation, import, publication, query, map output and recovery.
+
+## 源码构建 · Build from source
 
 安装支持 Rust 2024 的稳定工具链。首次构建先下载锁定依赖，之后可离线运行。Use stable Rust with edition 2024 support. No external database or model key is required.
 
 ```sh
 git clone https://github.com/guotao0628/EonLociDB.git
 cd EonLociDB
+git checkout --detach v0.1.1
 cargo fetch --locked
 cargo test --workspace --locked --offline
 cargo run --locked --offline -p eonloci-cli -- example
@@ -29,33 +49,42 @@ C 16:00 32 mm
 
 At 16:00 only B and C exceed 30 mm inside the watershed. The tests cover missing values, the strict threshold, spatial boundaries and the observation hour.
 
-## 长期开源维护 · Open-source maintenance
+example 使用内置记录做内存筛选。实际数据库操作参见[操作手册](docs/P0_PREVIEW.md)。The example is an in-memory filter. Use the [local CLI guide](https://guotao0628.github.io/EonLociDB-website/en/quickstart/) for persistence.
 
-EonLociDB 与 Maps、Connect、Catalog、Compute、Events、Cube、Exchange、Routing、Scene 九大中间件的自研代码全部采用 [Apache-2.0](LICENSE)。规划采用统一源码仓库，按组件构建、测试与发布。Connect、Catalog、Maps 已有本地原型，其他组件仍在规划中。
+## 使用边界与恢复 · Limits and recovery
 
-All original code for EonLociDB and its nine planned middleware components is covered by Apache-2.0. The proposed workspace supports separate builds and releases.
-
-EonLociDB 作为独立开源数据库长期维护。设计目标是让数据库独立安装和使用，不要求 GeoAgent Studio 账号或商业授权。GeoAgent Studio 是独立应用产品，教育版免费，企业版收费。应用分版不改变数据库许可证。
+- 单输入文件上限 64 MiB，事务页集上限 256 MiB。写入时预留额外内存。Single input file limit 64 MiB, transaction page set limit 256 MiB. Allow additional memory for writes.
+- --role 默认为 admin。调用者可自选角色，请用操作系统权限隔离数据库目录。Local roles are caller-selected, with admin as default. They provide no authentication. Restrict directory access through the OS.
+- 普通 JSON 查询生成回执，分页游标有效 15 分钟。只读模式不写回执，CSV 仅导出当前页。Standard JSON queries issue receipts. Cursors expire after 15 minutes. Read-only queries create no receipts. CSV exports only the current page.
+- 升级前停写，用旧版 backup 备份，用新版 restore 到新目录。运行 doctor、catalog 和 verify 后再切换。增量日志须使用 v0.1.1 或兼容版本恢复。回退时用旧程序把原备份恢复至另一空目录。Stop writes and back up with the old CLI. Restore to a fresh directory using the new CLI and check doctor, catalog and verify. Replay incremental logs with v0.1.1 or a compatible version. For rollback, restore the original backup separately with the old CLI.
+- 校验异常时停止写入并保留原目录。On integrity errors, stop writes and preserve the original directory.
 
 ## 开发路线图 · Roadmap
 
-| 阶段 / Phase | 验收目标 | What to verify |
+| 阶段 / Phase | 状态 / Status | 范围 / Scope |
 | --- | --- | --- |
-| P0 · 单机内核 | CLI 建库、导入观测，重启后重现时空查询 | Persist observations and reproduce the query after restart |
-| P1 · 智能体检索 | 并发快照、权限控制、向量排序，核对 CLI 与 MCP 结果 | Verify isolation, scoped vector search and CLI/MCP parity |
-| P2 · 历史追溯 | 按当时边界回查历史记录，在 Studio 核对证据 | Replay historical boundaries and review evidence in Studio |
+| P0 | 已交付 / Released | 单机存储、版本化查询、受限 SQL、地图输出和恢复 / Local storage, versioned queries, limited SQL, maps and recovery |
+| P1 | 规划中 / Planned | 并发事务、向量检索与 MCP / Concurrent transactions, vector retrieval and MCP |
+| P2 | 规划中 / Planned | 历史追溯与桌面核验 / Historical replay and desktop review |
 
-以上为计划目标，尚未确定发布日期。These are planned milestones without fixed release dates.
+Connect、Catalog、Maps 已提供本地导入、目录与地图功能。Compute、Events、Cube、Exchange、Routing、Scene 仍在规划中。MCP、Studio 与网络服务尚未发布。
+
+Connect, Catalog and Maps run locally. Compute, Events, Cube, Exchange, Routing and Scene are planned. MCP, Studio and network services have not shipped.
 
 - [架构 / Architecture](ARCHITECTURE.md) · [技术路线 / Engine design](docs/TECHNICAL_ROADMAP.md) · [数据与接口 / Contracts](docs/DATA_AND_API.md)
 - [任务清单 / Backlog](docs/BACKLOG.md) · [验收计划 / Delivery](docs/DELIVERY.md)
 - [产品定位 / Scope](docs/POSITIONING.md) · [地图服务 / Maps](docs/MAP_SERVICE.md) · [中间件 / Middleware](docs/MIDDLEWARE_OPTIONS.md)
+
+## 长期开源维护 · Open-source maintenance
+
+数据库与九个中间件独立开源维护，无需安装 GeoAgent Studio。The database and nine middleware projects are maintained as open source independently of GeoAgent Studio.
 
 ## 参与和许可 · Contributing and license
 
 请在 [Issues](https://github.com/guotao0628/EonLociDB/issues) 提供模拟数据、复现命令和预期结果。请勿提交真实位置、密钥或客户数据。Use synthetic fixtures and include the command, expected output and actual result.
 
 自研代码采用 [Apache-2.0](LICENSE)，详见 [NOTICE](NOTICE)。Original code is licensed under Apache-2.0. Third-party licenses and [brand guidelines](https://github.com/guotao0628/EonLociDB-website/blob/main/BRAND.md) apply separately.
+
 
 ## 维护者 · Maintainer
 

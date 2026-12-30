@@ -2,7 +2,7 @@
 
 [产品定位与 GeoAgent Studio 协作边界](docs/POSITIONING.md) · [中间件规划](docs/MIDDLEWARE_OPTIONS.md)
 
-本规划用于数据库开发。基线为产品仓库 `6a948b2`，版本 `0.1.0-dev.1`。除基线外，下文均为拟议功能，优先级表示开发顺序。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
+EonLociDB 是面向智能体与地理应用的时空数据库。v0.1.1 单机 CLI 正式版已交付 P0 范围，P1 和 P2 为规划。下文描述验收目标，已发布能力和限制以[正式版说明](docs/P0_PREVIEW.md)为准。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
 
 ## 目标与现状
 
@@ -10,7 +10,7 @@ EonLociDB 和九大中间件统一采用 [Apache-2.0](LICENSE) 长期开源维�
 
 让用户和智能体按地点、时间、属性和语义查找记录，并能核对原始证据及当时适用的空间边界。Rust 应用层负责查询规则、访问范围和结果解释。数据库开发涵盖存储、事务、查询、空间计算与向量检索。基础查询离线可用，无须模型密钥。
 
-原始基准保留为 example。当前工作区已实现单机原型，实际覆盖与首版门槛见 [P0 预览](docs/P0_PREVIEW.md)。
+原始基准保留为 example。实际覆盖与使用边界见 [单机 CLI 操作手册](docs/P0_PREVIEW.md)。
 
 ## 用三个问题验收产品
 
@@ -49,7 +49,7 @@ EonLociDB 和九大中间件统一采用 [Apache-2.0](LICENSE) 长期开源维�
 - 取观测开始时有效的区域版本，包含边界。严格大于 30 mm，缺失值保留为空。A 为 29，D 在区外，E 恰为 30，F 缺测，B 的 12 时记录也须排除。
 - 增测 17:00 起始记录、跨日、等价时区、错误 SRID、无效几何和区域换版时刻。输出按时间、站号、观测 ID 排序，附查询条件、数据版本及截断标记。
 
-命令清单和可复现操作步骤见 [P0 预览](docs/P0_PREVIEW.md)。
+命令清单和可复现操作步骤见 [单机 CLI 操作手册](docs/P0_PREVIEW.md)。
 
 ## P1 · 并发事务与智能体检索
 
