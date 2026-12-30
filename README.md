@@ -11,6 +11,14 @@ EonLociDB is a spatiotemporal database for AI agents and geospatial applications
 
 Use reproducible data in a trusted single-user environment. The Windows x64 ZIP is unsigned. Linux is source-tested only. Keep original data separately. Production and multi-user hosting are unsupported.
 
+## 版本与开发资源 · Releases and resources
+
+[版本文档](https://guotao0628.github.io/EonLociDB-website/versions/) · [Workbench](https://guotao0628.github.io/EonLociDB-website/en/workbench/) · [样例数据](https://guotao0628.github.io/EonLociDB-website/samples/) · [Performance lab](https://guotao0628.github.io/EonLociDB-website/en/performance/) · [SDK](https://guotao0628.github.io/EonLociDB-website/sdk/) · [Agent case](https://guotao0628.github.io/EonLociDB-website/en/cases/) · [教学](https://guotao0628.github.io/EonLociDB-website/teaching/) · [SBOM](https://guotao0628.github.io/EonLociDB-website/sbom.cdx.json)
+
+[贡献指南 / Contributing](CONTRIBUTING.md) · [行为准则 / Conduct](CODE_OF_CONDUCT.md) · [安全报告 / Security](SECURITY.md)
+
+在可信单机上使用固定版本查询和回执。当前应用集成通过 CLI 完成，独立 SDK 和 MCP 服务仍在规划中。Use pinned queries and receipts on a trusted machine. Integrations use the CLI. Standalone SDKs and MCP remain planned.
+
 ## Windows x64 · 便携包 / Portable CLI
 
 [下载 ZIP / Download](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/EonLociDB-v0.1.2-windows-x86_64.zip) · [SHA256SUMS.txt](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/SHA256SUMS.txt)
