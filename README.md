@@ -27,6 +27,31 @@ Get-FileHash EonLociDB-v0.1.1-windows-x86_64.zip -Algorithm SHA256
 
 自检涵盖建库、导入、发布、查询、地图输出和备份恢复。The self-test covers creation, import, publication, query, map output and recovery.
 
+## 数据库架构与能力 · Architecture and capabilities
+
+```mermaid
+flowchart LR
+    A[CSV / GeoJSON / GeoTIFF] --> B[Connect]
+    B --> C[Staged version]
+    C -->|publish| D[Versioned storage + WAL]
+    D --> E[Catalog]
+    D --> F[Spatial and temporal query]
+    F --> G[Rows + receipt]
+    F --> H[Maps / GeoJSON]
+    D --> I[Backup and restore]
+```
+
+| 模块 / Module | 正式版支持 / Available locally | 限制 / Limits |
+| --- | --- | --- |
+| Connect | 批次预检与暂存 / Batch validation and staging | 单文件 64 MiB / 64 MiB per file |
+| Catalog | 资产与版本 / Assets and versions | 本地目录 / Local catalog |
+| Engine | 快照、WAL、备份恢复 / Snapshots, WAL and recovery | 单写 / Single writer |
+| Query | 四种计划、参数化 SELECT / Four plans and parameterized SELECT | 限定语法 / Restricted syntax |
+| Maps | PNG、GeoJSON、像元查询 / PNG, GeoJSON and sampling | 本地输出 / Local output |
+| Verify | 回执摘要复算 / Receipt replay | 依赖原版本和策略 / Requires original version and policy |
+
+[数据库内核](https://guotao0628.github.io/EonLociDB-website/kernel/) · [Storage](https://guotao0628.github.io/EonLociDB-website/en/storage/) · [空间索引](https://guotao0628.github.io/EonLociDB-website/indexes/) · [Query plans](https://guotao0628.github.io/EonLociDB-website/en/plans/) · [SQL](https://guotao0628.github.io/EonLociDB-website/sql/) · [CLI](https://guotao0628.github.io/EonLociDB-website/en/cli/)
+
 ## 源码构建 · Build from source
 
 安装支持 Rust 2024 的稳定工具链。首次构建先下载锁定依赖，之后可离线运行。Use stable Rust with edition 2024 support. No external database or model key is required.
@@ -50,6 +75,27 @@ C 16:00 32 mm
 At 16:00 only B and C exceed 30 mm inside the watershed. The tests cover missing values, the strict threshold, spatial boundaries and the observation hour.
 
 example 使用内置记录做内存筛选。实际数据库操作参见[操作手册](docs/P0_PREVIEW.md)。The example is an in-memory filter. Use the [local CLI guide](https://guotao0628.github.io/EonLociDB-website/en/quickstart/) for persistence.
+
+## 持久化示例 · Persistent workflow
+
+在上面的源码目录用 PowerShell 7 执行，使用全新数据目录。每步成功后再继续。Run from the checked-out repository in PowerShell 7 with a fresh data directory. Stop on any error.
+
+~~~powershell
+cargo build --release --locked -p eonloci-cli
+$cli = ".\target\release\eonloci-cli.exe"
+$env:EONLOCI_DB = "data/demo"
+& $cli init
+& $cli import fixtures/rain --dry-run
+$batch = & $cli import fixtures/rain | ConvertFrom-Json
+& $cli publish $batch.version_id
+$result = & $cli query fixtures/rain/query.json --plan both | ConvertFrom-Json
+$result.rows
+& $cli verify $result.receipt_id
+~~~
+
+预期 B 站 46 mm、C 站 32 mm，回执验证成功。Expect 46 mm at B, 32 mm at C and a successful receipt check.
+
+[导入教程](https://guotao0628.github.io/EonLociDB-website/import/) · [完整操作](https://guotao0628.github.io/EonLociDB-website/tutorial/) · [End-to-end guide](https://guotao0628.github.io/EonLociDB-website/en/tutorial/) · [错误诊断](https://guotao0628.github.io/EonLociDB-website/diagnostics/) · [Troubleshooting](https://guotao0628.github.io/EonLociDB-website/en/diagnostics/)
 
 ## 使用边界与恢复 · Limits and recovery
 
