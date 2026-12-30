@@ -11,6 +11,11 @@ EonLociDB is a spatiotemporal database for AI agents and geospatial applications
 
 Use reproducible data in a trusted single-user environment. The Windows x64 ZIP is unsigned. Linux is source-tested only. Keep original data separately. Production and multi-user hosting are unsupported.
 
+**软件优先 · 官网冻结在 v0.4.5**
+当前集中开发 EonLociDB 数据库。下一正式版公开并通过核验后，再集中更新中英文官网及两份 README。详见[软件优先与官网维护规约](docs/RELEASE_POLICY.md)。
+
+**Database development takes priority.** Website v0.4.5 is frozen until the next stable database release is published and verified. See the [release policy](docs/RELEASE_POLICY.md).
+
 ## 版本与开发资源 · Releases and resources
 
 [版本文档](https://guotao0628.github.io/EonLociDB-website/versions/) · [Workbench](https://guotao0628.github.io/EonLociDB-website/en/workbench/) · [样例数据](https://guotao0628.github.io/EonLociDB-website/samples/) · [Performance lab](https://guotao0628.github.io/EonLociDB-website/en/performance/) · [SDK](https://guotao0628.github.io/EonLociDB-website/sdk/) · [Agent case](https://guotao0628.github.io/EonLociDB-website/en/cases/) · [教学](https://guotao0628.github.io/EonLociDB-website/teaching/) · [SBOM](https://guotao0628.github.io/EonLociDB-website/sbom.cdx.json)
