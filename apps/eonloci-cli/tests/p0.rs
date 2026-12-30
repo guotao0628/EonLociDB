@@ -511,6 +511,30 @@ fn selective_pages_and_receipts() {
     call(db, &["init"]);
     call(db, &["import", input.path().to_str().unwrap()]);
     let before = call(db, &["publish", V]);
+    assert_eq!(before["encoded_pages"], 1);
+    assert_eq!(before["dirty_pages"], 1);
+    assert_eq!(before["wal_bytes"], 16396);
+    let tiny = cli(db)
+        .env("EONLOCI_BUFFER_PAGES", "2")
+        .args(["query", Q, "--role", "reader"])
+        .output()
+        .unwrap();
+    assert!(tiny.status.success());
+    let tiny: Value = serde_json::from_slice(&tiny.stdout).unwrap();
+    assert_eq!(tiny["stats"]["buffer_pages"], 2);
+    assert!(tiny["stats"]["sequential_reads"].as_u64().unwrap() > 0);
+    assert_eq!(
+        tiny["digest"],
+        call(db, &["query", Q, "--role", "reader"])["digest"]
+    );
+    for n in ["0", "4097", "bad"] {
+        let invalid = cli(db)
+            .env("EONLOCI_BUFFER_PAGES", n)
+            .arg("doctor")
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("BAD_BUFFER_PAGES"));
+    }
     assert_eq!(call(db, &["catalog"])[0]["observations"], 10000);
     assert_eq!(call(db, &["describe", V])["observations"], 10000);
     let ix = call(db, &["reindex", V]);

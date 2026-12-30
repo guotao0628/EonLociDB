@@ -1,6 +1,6 @@
 # EonLociDB 与九大开源中间件总体架构
 
-EonLociDB 是面向智能体与地理应用的时空数据库。v0.1.1 已交付 P0 单机 CLI。本设计也涵盖 P1 和 P2 的规划，当前可用功能见[操作手册](docs/P0_PREVIEW.md)。
+EonLociDB 是面向智能体与地理应用的时空数据库。v0.1.2 已交付 P0 单机 CLI。本设计也涵盖 P1 和 P2 的规划，当前可用功能见[操作手册](docs/P0_PREVIEW.md)。
 
 [内核技术路线](docs/TECHNICAL_ROADMAP.md) · [数据与接口契约](docs/DATA_AND_API.md) · [开发计划与验收](docs/DELIVERY.md) · [P0 / P1 / P2 开发清单](docs/BACKLOG.md)
 

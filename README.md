@@ -4,8 +4,8 @@ EonLociDB 是面向智能体与地理应用的时空数据库。单机 CLI 支�
 
 EonLociDB is a spatiotemporal database for AI agents and geospatial applications. The local CLI imports observations, filters by place and time, verifies results and restores backups.
 
-**v0.1.1 单机 CLI 正式版 · Stable local CLI**
-[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English](https://guotao0628.github.io/EonLociDB-website/en/) · [Windows x64](https://guotao0628.github.io/EonLociDB-website/downloads/) · [Release notes](https://github.com/guotao0628/EonLociDB/releases/tag/v0.1.1) · [Apache-2.0](LICENSE) · [官网源码 / Website](https://github.com/guotao0628/EonLociDB-website)
+**v0.1.2 单机 CLI 正式版 · Stable local CLI**
+[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English](https://guotao0628.github.io/EonLociDB-website/en/) · [Windows x64](https://guotao0628.github.io/EonLociDB-website/downloads/) · [Release notes](https://github.com/guotao0628/EonLociDB/releases/tag/v0.1.2) · [Apache-2.0](LICENSE) · [官网源码 / Website](https://github.com/guotao0628/EonLociDB-website)
 
 限可信单用户环境和可重建数据。Windows x64 便携包未签名，Linux 仅验证了源码构建。请勿用于生产、多用户托管或唯一数据副本。
 
@@ -13,12 +13,12 @@ Use reproducible data in a trusted single-user environment. The Windows x64 ZIP 
 
 ## Windows x64 · 便携包 / Portable CLI
 
-[下载 ZIP / Download](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.1/EonLociDB-v0.1.1-windows-x86_64.zip) · [SHA256SUMS.txt](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.1/SHA256SUMS.txt)
+[下载 ZIP / Download](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/EonLociDB-v0.1.2-windows-x86_64.zip) · [SHA256SUMS.txt](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/SHA256SUMS.txt)
 
 在 PowerShell 7 中核对摘要，匹配后解压，在解压目录运行自检。Compare the SHA-256 digest in PowerShell 7. Extract only after it matches, then run the self-test inside the extracted directory.
 
 ~~~powershell
-Get-FileHash EonLociDB-v0.1.1-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash EonLociDB-v0.1.2-windows-x86_64.zip -Algorithm SHA256
 ~~~
 
 ~~~powershell
@@ -34,7 +34,7 @@ Get-FileHash EonLociDB-v0.1.1-windows-x86_64.zip -Algorithm SHA256
 ```sh
 git clone https://github.com/guotao0628/EonLociDB.git
 cd EonLociDB
-git checkout --detach v0.1.1
+git checkout --detach v0.1.2
 cargo fetch --locked
 cargo test --workspace --locked --offline
 cargo run --locked --offline -p eonloci-cli -- example
@@ -56,7 +56,7 @@ example 使用内置记录做内存筛选。实际数据库操作参见[操作�
 - 单输入文件上限 64 MiB，事务页集上限 256 MiB。写入时预留额外内存。Single input file limit 64 MiB, transaction page set limit 256 MiB. Allow additional memory for writes.
 - --role 默认为 admin。调用者可自选角色，请用操作系统权限隔离数据库目录。Local roles are caller-selected, with admin as default. They provide no authentication. Restrict directory access through the OS.
 - 普通 JSON 查询生成回执，分页游标有效 15 分钟。只读模式不写回执，CSV 仅导出当前页。Standard JSON queries issue receipts. Cursors expire after 15 minutes. Read-only queries create no receipts. CSV exports only the current page.
-- 升级前停写，用旧版 backup 备份，用新版 restore 到新目录。运行 doctor、catalog 和 verify 后再切换。增量日志须使用 v0.1.1 或兼容版本恢复。回退时用旧程序把原备份恢复至另一空目录。Stop writes and back up with the old CLI. Restore to a fresh directory using the new CLI and check doctor, catalog and verify. Replay incremental logs with v0.1.1 or a compatible version. For rollback, restore the original backup separately with the old CLI.
+- 升级前停写，用旧版 backup 备份，用新版 restore 到新目录。运行 doctor、catalog 和 verify 后再切换。增量日志须使用 v0.1.2 或兼容版本恢复。回退时用旧程序把原备份恢复至另一空目录。Stop writes and back up with the old CLI. Restore to a fresh directory using the new CLI and check doctor, catalog and verify. Replay incremental logs with v0.1.2 or a compatible version. For rollback, restore the original backup separately with the old CLI.
 - 校验异常时停止写入并保留原目录。On integrity errors, stop writes and preserve the original directory.
 
 ## 开发路线图 · Roadmap

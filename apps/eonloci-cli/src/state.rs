@@ -38,6 +38,20 @@ const BLOCK: usize = 256;
 #[derive(Serialize, Deserialize)]
 struct Zone(Time, Time, Bounds);
 impl Zone {
+    fn summarize<'a>(mut rows: impl Iterator<Item = &'a ReadingV1>) -> Self {
+        let first = rows.next().expect("nonempty block");
+        let [x, y] = first.point;
+        let mut z = Self(first.observed_at, first.observed_at, [x, y, x, y]);
+        for r in rows {
+            z.0 = z.0.min(r.observed_at);
+            z.1 = z.1.max(r.observed_at);
+            for d in 0..2 {
+                z.2[d] = z.2[d].min(r.point[d]);
+                z.2[d + 2] = z.2[d + 2].max(r.point[d]);
+            }
+        }
+        z
+    }
     fn matches(&self, q: &QueryV1, plan: eonloci_core::Plan) -> bool {
         use eonloci_core::Plan;
         let time = self.1 >= q.time.from && self.0 < q.time.until;
@@ -63,13 +77,21 @@ pub fn store_blob(records: &mut Records, key: &str, bytes: &[u8]) {
     let prefix = format!("{key}/");
     let stale: Vec<_> = records
         .range(prefix.clone()..format!("{key}0"))
+        .filter(|(k, _)| {
+            k.strip_prefix(&prefix)
+                .and_then(|suffix| suffix.parse::<usize>().ok())
+                .is_none_or(|i| i >= bytes.len().div_ceil(7000) || **k != format!("{prefix}{i:08}"))
+        })
         .map(|(k, _)| k.clone())
         .collect();
     for k in stale {
         records.remove(&k);
     }
     for (i, block) in bytes.chunks(7000).enumerate() {
-        records.insert(format!("{prefix}{i:08}"), block.to_vec());
+        let name = format!("{prefix}{i:08}");
+        if records.get(&name).is_none_or(|prior| prior != block) {
+            records.insert(name, block.to_vec());
+        }
     }
 }
 fn blob(records: &Records, key: &str) -> Result<Vec<u8>> {
@@ -108,6 +130,15 @@ impl Db {
         })
     }
     pub fn save(&mut self) -> Result<()> {
+        if self.store.paged() {
+            let mut replacement = Records::new();
+            store_blob(
+                &mut replacement,
+                "directory",
+                &serde_json::to_vec(&self.dir)?,
+            );
+            return self.store.commit_directory(&replacement);
+        }
         store_blob(
             &mut self.records,
             "directory",
@@ -170,6 +201,19 @@ impl Db {
         );
         let mut rows: Vec<_> = s.observations.iter().collect();
         rows.sort_by_key(|r| r.observed_at);
+        // Build immutable summaries in physical order while the batch is resident.
+        if rows.len() > BLOCK {
+            let zones: Vec<_> = rows
+                .chunks(BLOCK)
+                .map(|block| Zone::summarize(block.iter().copied()))
+                .collect();
+            self.dir.counts.insert(version.clone(), rows.len());
+            store_blob(
+                &mut self.records,
+                &format!("zones/{version}"),
+                &serde_json::to_vec(&zones)?,
+            );
+        }
         for (i, r) in rows.into_iter().enumerate() {
             self.records.insert(
                 format!("obs/{version}/{i:010}"),
@@ -336,22 +380,7 @@ impl Db {
             let zones: Vec<_> = s
                 .observations
                 .chunks(BLOCK)
-                .map(|rows| {
-                    let mut z = Zone(
-                        rows[0].observed_at,
-                        rows[0].observed_at,
-                        [180., 90., -180., -90.],
-                    );
-                    for r in rows {
-                        z.0 = z.0.min(r.observed_at);
-                        z.1 = z.1.max(r.observed_at);
-                        for d in 0..2 {
-                            z.2[d] = z.2[d].min(r.point[d]);
-                            z.2[d + 2] = z.2[d + 2].max(r.point[d]);
-                        }
-                    }
-                    z
-                })
+                .map(|rows| Zone::summarize(rows.iter()))
                 .collect();
             let key = format!("zones/{v}");
             let bytes = serde_json::to_vec(&zones)?;
@@ -400,6 +429,24 @@ impl Db {
     }
     pub fn publish(&mut self, v: &str, switch: bool) -> Result<()> {
         self.write()?;
+        ensure!(!v.contains('/'), "BAD_ID");
+        let ready = self.dir.counts.contains_key(v);
+        if self.store.paged() {
+            if switch || ready {
+                self.fetch(&format!("snapshot/{v}"))?;
+                if ready && !switch {
+                    let key = format!("zones/{v}");
+                    self.fetch(&key)?;
+                    let zones: Vec<Zone> = serde_json::from_slice(&blob(&self.records, &key)?)?;
+                    ensure!(
+                        zones.len() == self.dir.counts[v].div_ceil(BLOCK),
+                        "BAD_ZONES"
+                    );
+                }
+            } else {
+                self.records = self.store.materialize()?;
+            }
+        }
         let s = self.raw(v)?;
         let m = &s.manifest;
         self.allowed(&m.dataset_id)?;
@@ -413,7 +460,9 @@ impl Db {
                 self.dir.current.get(&m.dataset_id) == m.parent.as_ref(),
                 "PARENT_CONFLICT"
             );
-            self.build(&s)?;
+            if !ready {
+                self.build(&s)?;
+            }
         }
         self.dir.published.insert(v.into());
         self.dir.current.insert(m.dataset_id.clone(), v.into());

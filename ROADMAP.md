@@ -2,7 +2,7 @@
 
 [产品定位与 GeoAgent Studio 协作边界](docs/POSITIONING.md) · [中间件规划](docs/MIDDLEWARE_OPTIONS.md)
 
-EonLociDB 是面向智能体与地理应用的时空数据库。v0.1.1 单机 CLI 正式版已交付 P0 范围，P1 和 P2 为规划。下文描述验收目标，已发布能力和限制以[正式版说明](docs/P0_PREVIEW.md)为准。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
+EonLociDB 是面向智能体与地理应用的时空数据库。v0.1.2 单机 CLI 正式版已交付 P0 范围，P1 和 P2 为规划。下文描述验收目标，已发布能力和限制以[正式版说明](docs/P0_PREVIEW.md)为准。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
 
 ## 目标与现状
 

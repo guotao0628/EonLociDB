@@ -1,5 +1,6 @@
 //! Single-writer copy-on-checkpoint store. Logical records are independent of page slots.
 mod delta;
+mod dirty;
 mod pool;
 use anyhow::{Context, Result, ensure};
 use crc32fast::hash;
@@ -34,6 +35,9 @@ pub struct Store {
     pub generation: u64,
     pub pages_read: u64,
     pub wal_bytes: usize,
+    pub encoded_pages: usize,
+    pub dirty_pages: usize,
+    pub reclaimed_bytes: u64,
     pub data_bytes_written: usize,
     pub role: Role,
     poison: bool,
@@ -223,6 +227,9 @@ impl Store {
             generation: seq,
             pages_read: 0,
             wal_bytes: 0,
+            encoded_pages: 0,
+            dirty_pages: 0,
+            reclaimed_bytes: 0,
             data_bytes_written: 0,
             role,
             poison: false,
@@ -253,6 +260,7 @@ impl Store {
                 db.pages_read = (data.len() / PAGE) as u64;
                 db.checkpoint(next, data)?;
                 db.total_pages = db.pages_read;
+                db.partial = false; // Recovery decoded the full generation.
                 return Ok((db, rows));
             }
             if delta::delta(&wal) {
@@ -297,7 +305,16 @@ impl Store {
                 && file.metadata()?.len() == pages * PAGE as u64,
             "TRUNCATED_PAGE"
         );
-        let mut pool = pool::Pool::new(file, 32);
+        let capacity = match std::env::var("EONLOCI_BUFFER_PAGES") {
+            Ok(s) => s
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=4096).contains(n))
+                .context("BAD_BUFFER_PAGES")?,
+            Err(std::env::VarError::NotPresent) => 32,
+            Err(_) => anyhow::bail!("BAD_BUFFER_PAGES"),
+        };
+        let mut pool = pool::Pool::new(file, capacity);
         let mut rows = Records::new();
         if partial {
             db.pool = Some(pool);
@@ -371,21 +388,36 @@ impl Store {
     fn checkpoint(&mut self, next: u64, data: &[u8]) -> Result<()> {
         let slot = next % 2;
         self.write_slot(&self.root.join(format!("data{slot}")), data)?;
+        self.finish(next, (data.len() / PAGE) as u64)
+    }
+    fn finish(&mut self, next: u64, pages: u64) -> Result<()> {
+        let slot = next % 2;
         cut("data");
         write_sync(
             &self.root.join(format!("meta{slot}")),
-            &header(self.id, next, (data.len() / PAGE) as u64),
+            &header(self.id, next, pages),
         )?;
         cut("meta");
         // Mirror the durable generation before retiring the WAL. Either metadata slot can then be lost.
         write_sync(
             &self.root.join(format!("meta{}", 1 - slot)),
-            &header(self.id, next, (data.len() / PAGE) as u64),
+            &header(self.id, next, pages),
         )?;
         write_sync(&self.root.join("wal"), &[])?;
         cut("reclaim");
         self.generation = next;
-        self.total_pages = (data.len() / PAGE) as u64;
+        if pages < self.total_pages {
+            let retired = self.root.join(format!("data{}", 1 - slot));
+            let size = pages * PAGE as u64;
+            if let Ok(f) = OpenOptions::new().write(true).open(retired)
+                && let Ok(meta) = f.metadata()
+                && meta.len() > size
+                && f.set_len(size).is_ok()
+            {
+                self.reclaimed_bytes = meta.len() - size;
+            }
+        }
+        self.total_pages = pages;
         Ok(())
     }
     pub fn commit(&mut self, records: &Records) -> Result<()> {
@@ -399,6 +431,16 @@ impl Store {
         let bytes = encode(self.id, seq, records)?;
         let delta = self.journal(seq, &bytes)?;
         let journal = delta.as_deref().unwrap_or(&bytes);
+        self.encoded_pages = bytes.len() / PAGE;
+        self.dirty_pages = delta
+            .as_ref()
+            .map_or(self.encoded_pages, |b| b.len() / PAGE - 1);
+        self.log_commit(journal)?;
+        self.checkpoint(seq, &bytes)?;
+        self.poison = false;
+        Ok(())
+    }
+    fn log_commit(&mut self, journal: &[u8]) -> Result<()> {
         self.wal_bytes = journal.len() + 12;
         self.poison = true;
         cut("before");
@@ -411,8 +453,7 @@ impl Store {
         f.write_all(b"COMMIT01")?;
         f.sync_all()?;
         cut("synced");
-        self.checkpoint(seq, &bytes)?;
-        self.poison = false;
+        drop(f);
         Ok(())
     }
     fn receipt_path(&self, key: &str) -> Result<PathBuf> {

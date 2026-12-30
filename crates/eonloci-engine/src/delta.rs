@@ -3,7 +3,7 @@
 use super::*;
 use std::io::{Seek, SeekFrom};
 
-const MAGIC: &[u8; 8] = b"EONDL001";
+pub(super) const MAGIC: &[u8; 8] = b"EONDL001";
 pub(super) fn delta(b: &[u8]) -> bool {
     b.starts_with(MAGIC) || (!b.is_empty() && MAGIC.starts_with(b))
 }
@@ -110,6 +110,17 @@ impl Store {
     }
     // Compare against the target slot independently: it can be two generations old.
     pub(super) fn write_slot(&mut self, path: &Path, data: &[u8]) -> Result<()> {
+        self.write_pages(path, data.len() / PAGE, |i, p| {
+            p.copy_from_slice(&data[i * PAGE..(i + 1) * PAGE]);
+            Ok(())
+        })
+    }
+    pub(super) fn write_pages(
+        &mut self,
+        path: &Path,
+        count: usize,
+        mut fill: impl FnMut(usize, &mut [u8; PAGE]) -> Result<()>,
+    ) -> Result<()> {
         let mut f = OpenOptions::new()
             .read(true)
             .write(true)
@@ -119,7 +130,11 @@ impl Store {
         let old = f.metadata()?.len();
         let mut prior = [0; PAGE];
         self.data_bytes_written = 0;
-        for (i, p) in data.as_chunks::<PAGE>().0.iter().enumerate() {
+        let mut buf = [0; PAGE];
+        let mut batch = Vec::with_capacity(32 * PAGE);
+        for i in 0..count {
+            fill(i, &mut buf)?;
+            let p = &buf;
             let offset = (i * PAGE) as u64;
             let existing = offset + PAGE as u64 <= old;
             if existing {
@@ -135,14 +150,22 @@ impl Store {
                 if existing {
                     f.seek(SeekFrom::Start(offset))?;
                 }
-                f.write_all(p)?;
+                if existing || i == 0 {
+                    f.write_all(p)?;
+                } else {
+                    batch.extend_from_slice(p);
+                    if batch.len() >= 32 * PAGE || i + 1 == count {
+                        f.write_all(&batch)?;
+                        batch.clear();
+                    }
+                }
                 self.data_bytes_written += PAGE;
             }
             if i == 0 {
                 cut("page")
             }
         }
-        f.set_len(data.len() as u64)?;
+        f.set_len((count * PAGE) as u64)?;
         f.sync_all()?;
         Ok(())
     }

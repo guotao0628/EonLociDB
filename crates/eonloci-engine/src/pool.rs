@@ -5,7 +5,9 @@ use std::{
     rc::Rc,
 };
 pub(super) struct Pool {
-    file: File,
+    file: std::io::BufReader<File>,
+    next: Option<u64>,
+    pub sequential: u64,
     frames: BTreeMap<u64, (u64, Rc<[u8; PAGE]>)>,
     tick: u64,
     pub evictions: u64,
@@ -15,13 +17,18 @@ pub(super) struct Pool {
 impl Pool {
     pub(super) fn new(file: File, capacity: usize) -> Self {
         Self {
-            file,
+            file: std::io::BufReader::with_capacity(capacity.min(8) * PAGE, file),
+            next: None,
+            sequential: 0,
             frames: BTreeMap::new(),
             capacity,
             hits: 0,
             tick: 0,
             evictions: 0,
         }
+    }
+    pub(super) fn capacity(&self) -> usize {
+        self.capacity
     }
     pub(super) fn pin(&mut self, no: u64) -> Result<Rc<[u8; PAGE]>> {
         self.tick += 1;
@@ -41,11 +48,17 @@ impl Pool {
             self.frames.remove(&old);
             self.evictions += 1;
         }
-        self.file.seek(SeekFrom::Start(
-            no.checked_mul(PAGE as u64).context("PAGE_RANGE")?,
-        ))?;
+        if self.next == Some(no) {
+            self.sequential += 1;
+        } else {
+            self.file.seek(SeekFrom::Start(
+                no.checked_mul(PAGE as u64).context("PAGE_RANGE")?,
+            ))?;
+        }
+        self.next = None;
         let mut data = [0; PAGE];
         self.file.read_exact(&mut data)?;
+        self.next = no.checked_add(1);
         let guard = Rc::new(data);
         self.frames.insert(no, (self.tick, guard.clone()));
         Ok(guard)

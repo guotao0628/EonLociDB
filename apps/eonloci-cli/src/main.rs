@@ -156,6 +156,10 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 | "sample"
                 | "catalog"
                 | "describe"
+                | "publish"
+                | "switch"
+                | "grant"
+                | "revoke"
         ),
     )?;
     if matches!(cmd, "init" | "migrate") {
@@ -173,25 +177,25 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             let s = batch(Path::new(arg(1)?))?;
             let staged = d.stage(&s)?;
             print_json(
-                json!({"new":staged,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written,"batch":s.manifest.batch_id,"version_id":s.manifest.version_id,"digest":s.source_digest}),
+                json!({"new":staged,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written,"batch":s.manifest.batch_id,"version_id":s.manifest.version_id,"digest":s.source_digest}),
             )
         }
         "publish" | "switch" => {
             let v = arg(1)?;
             d.publish(v, cmd == "switch")?;
             print_json(
-                json!({"version_id":v,"generation":d.store.generation,"published":true,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
+                json!({"version_id":v,"generation":d.store.generation,"published":true,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
             )
         }
         "reindex" => {
             let changed = d.reindex(arg(1)?)?;
             print_json(
-                json!({"rebuilt":true,"changed":changed,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
+                json!({"rebuilt":true,"changed":changed,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
             )
         }
         "drop-version" => {
             d.remove(arg(1)?)?;
-            print_json(json!({"removed":true}))
+            print_json(json!({"removed":true,"reclaimed_bytes":d.store.reclaimed_bytes}))
         }
         "grant" | "revoke" => {
             d.admin()?;
@@ -204,7 +208,7 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             d.dir.policy += 1;
             d.save()?;
             print_json(
-                json!({"policy":d.dir.policy,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
+                json!({"policy":d.dir.policy,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
             )
         }
         "backup" | "restore" => {
@@ -366,6 +370,9 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             out["stats"]["database_pages"] = json!(d.store.total_pages);
             out["stats"]["zone_pruning"] = json!(zoned);
             out["stats"]["cache_evictions"] = json!(d.store.evictions());
+            let (capacity, sequential) = d.store.buffer_stats();
+            out["stats"]["buffer_pages"] = json!(capacity);
+            out["stats"]["sequential_reads"] = json!(sequential);
             out["stats"]["cache_hits"] = json!(d.store.hits());
             out["stats"]["loaded_rows"] = json!(s.observations.len());
             out["stats"]["operators"] = json!([{"name":"load_snapshot","pages":d.store.pages_read,"micros":open_us},{"name":"access","pages":0,"input":stats.input,"output":stats.candidates,"micros":stats.access_us},{"name":"predicate","pages":0,"rejected":stats.candidates-stats.matched,"micros":stats.predicate_us},{"name":"order_limit","pages":0,"output":out["rows"].as_array().map_or(0,Vec::len),"micros":stats.order_us}]);
