@@ -2,7 +2,7 @@
 
 [产品定位与 GeoAgent Studio 协作边界](docs/POSITIONING.md) · [中间件规划](docs/MIDDLEWARE_OPTIONS.md)
 
-EonLociDB 是面向智能体与地理应用的时空数据库。v0.1.2 单机 CLI 正式版已交付 P0 范围，P1 和 P2 为规划。下文描述验收目标，已发布能力和限制以[正式版说明](docs/P0_PREVIEW.md)为准。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
+EonLociDB 是面向智能体与地理应用的时空数据库。v0.1.3 源码包含 P0 单机 CLI 和可靠性修订，P1 和 P2 为规划。下文描述验收目标，当前源码能力和限制以[操作手册](docs/P0_PREVIEW.md)为准。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
 
 ## 目标与现状
 
@@ -62,7 +62,7 @@ EonLociDB 和九大中间件统一采用 [Apache-2.0](LICENSE) 长期开源维�
 ## P2 · 历史追溯与桌面核验
 
 1. 将区域版本扩展到地块沿革，保存异常事件、证据引用、观测时间和入库时间。区分原始观测与智能体推断。使用边界调整、迟到记录、地块拆分和合并样例验证历史查询。
-2. EonLoci Studio 使用 Rust GPUI，联动地图、时间轴、结果表和证据详情。选中历史异常时显示当时边界，导出查询条件和数据版本后可由 CLI 复查。
+2. EonLoci Studio 前端统一采用 TypeScript（TS），联动地图、时间轴、结果表和证据详情。选中历史异常时显示当时边界，导出查询条件和数据版本后可由 CLI 复查。
 3. 根据实测负载评估轨迹、原生栅格块存储、连续数据接入和分区策略。暂缓分布式集群和托管云服务。
 
 ## 九大中间件与内核的阶段关系

@@ -1,6 +1,6 @@
 # EonLociDB 与九大开源中间件总体架构
 
-EonLociDB 是面向智能体与地理应用的时空数据库。v0.1.2 已交付 P0 单机 CLI。本设计也涵盖 P1 和 P2 的规划，当前可用功能见[操作手册](docs/P0_PREVIEW.md)。
+EonLociDB 是面向智能体与地理应用的时空数据库。v0.1.3 源码包含 P0 单机 CLI 与[可靠性修订](docs/RELIABILITY.md)。本设计也涵盖 P1 和 P2 的规划，当前可用功能见[操作手册](docs/P0_PREVIEW.md)。
 
 [内核技术路线](docs/TECHNICAL_ROADMAP.md) · [数据与接口契约](docs/DATA_AND_API.md) · [开发计划与验收](docs/DELIVERY.md) · [P0 / P1 / P2 开发清单](docs/BACKLOG.md)
 
@@ -41,7 +41,7 @@ EonLociDB 为智能体和分析人员提供可复查的时空查询。给定数�
 
 | 架构层 | EonLociDB 的主责 | 交接对象与约束 |
 | --- | --- | --- |
-| L1 应用交互 | CLI、daemon、MCP、GPUI Studio | 输入版本化请求，展示结果和警告。远端模式只访问服务 API |
+| L1 应用交互 | CLI、daemon、MCP、EonLoci Studio（TypeScript 前端） | 输入版本化请求，展示结果和警告。远端模式只访问服务 API |
 | L2 智能体编排接口 | 结构化请求、策略和查询规划 | 外部应用编排任务，数据库负责单次查询的身份、版本和资源限制 |
 | L3 模型接口 | 向量输入与可选嵌入提供者 | 检查来源、维度和模型版本。模型选择与推理工作流归调用方 |
 | L4 知识与记忆 | 数据目录、证据、语义索引、智能体记忆 | 区分事实、派生摘要和假设。继承原数据的访问范围 |
@@ -82,7 +82,7 @@ flowchart TB
 | apps/eonloci-cli | 保留 example，新增 doctor、migrate、import、query、verify；组合本地适配器 | 迁移使用独立管理凭据 |
 | crates/eonloci-runtime、apps/eonlocid | 异步执行、并发上限、作业租约、HTTP 传输和身份校验 | 调度器复用应用服务，不另写 SQL |
 | crates/eonloci-model、eonloci-memory | 实现嵌入、记忆写入和检索端口 | 不给模型数据库凭据，不扩大数据授权 |
-| apps/eonloci-mcp、apps/eonloci-studio | 工具协议与 GPUI 视图，将请求转交已认证服务 | 不保留共享管理员账号，不将客户端筛选当成授权 |
+| apps/eonloci-mcp、apps/eonloci-studio | 工具协议与 TypeScript 视图，将请求转交已认证服务 | 不保留共享管理员账号，不将客户端筛选当成授权 |
 
 入口作为组合根可以初始化具体实现。core 不引用 application，application 不引用 apps。通用契约可转换为领域值，领域对象不反向引用 DTO。多客户端测试比较同一数据版本和相同授权下的规范化结果，忽略请求 ID 与实际耗时。
 
