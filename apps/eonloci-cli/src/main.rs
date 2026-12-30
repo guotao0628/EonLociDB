@@ -124,17 +124,28 @@ fn execute() -> Result<()> {
     }
     if matches!(cmd, "help" | "--help") {
         println!("eonloci-cli [--db DIR] [--role admin|publisher|reader] COMMAND
-example | init | migrate | doctor | backup DEST | restore DEST
+example | init | migrate | doctor [--deep] | backup DEST | restore DEST [--legacy]
 import DIR [--dry-run] | publish VERSION | switch VERSION | catalog [QUERY] | describe VERSION
 query QUERY [--plan scan|space|time|both] [--csv] | next RECEIPT | verify RECEIPT
 sql SELECT PARAMS_JSON | map QUERY FILE.png | geojson QUERY FILE.geojson
-sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DATASET | drop-version VERSION");
+sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DATASET | drop-version VERSION | staged | discard VERSION");
         return Ok(());
     }
     if cmd == "import" && dry {
         let s = batch(Path::new(arg(1)?))?;
         return print_json(
             json!({"dry_run":true,"observations":s.observations.len(),"digest":s.source_digest}),
+        );
+    }
+    if cmd == "restore" {
+        ensure!(role == Role::Admin, "ACCESS_DENIED");
+        ensure!(
+            pos.len() == 2 || (pos.len() == 3 && arg(2)? == "--legacy"),
+            "BAD_ARGUMENT"
+        );
+        let (generation, verified) = Store::restore(&db, Path::new(arg(1)?), pos.len() == 3)?;
+        return print_json(
+            json!({"generation":generation,"verified":verified,"scope":if verified{"manifest"}else{"legacy_files_only"}}),
         );
     }
     if cmd == "init" {
@@ -162,12 +173,18 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 | "revoke"
         ),
     )?;
+    if cmd == "doctor" && pos.len() > 1 {
+        ensure!(role == Role::Admin, "ACCESS_DENIED");
+        ensure!(pos.len() == 2 && arg(1)? == "--deep", "BAD_ARGUMENT");
+        return print_json(d.deep()?);
+    }
+    role = d.store.role;
     if matches!(cmd, "init" | "migrate") {
         d.migrate()?
     }
     if matches!(cmd, "init" | "migrate" | "doctor") {
         return print_json(
-            json!({"engine":"EonLociDB","format":1,"schema":d.dir.schema,"generation":d.store.generation,"history":d.dir.history,"page_bytes":8192}),
+            json!({"degraded":d.store.degraded,"engine":"EonLociDB","format":1,"schema":d.dir.schema,"generation":d.store.generation,"history":d.dir.history,"page_bytes":8192}),
         );
     }
     ensure!(d.dir.schema == 1, "MIGRATION_REQUIRED");
@@ -193,8 +210,9 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 json!({"rebuilt":true,"changed":changed,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
             )
         }
-        "drop-version" => {
-            d.remove(arg(1)?)?;
+        "staged" => print_json(d.staged()?),
+        "drop-version" | "discard" => {
+            d.remove(arg(1)?, cmd == "discard")?;
             print_json(json!({"removed":true,"reclaimed_bytes":d.store.reclaimed_bytes}))
         }
         "grant" | "revoke" => {
@@ -211,7 +229,7 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 json!({"policy":d.dir.policy,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
             )
         }
-        "backup" | "restore" => {
+        "backup" => {
             d.store.backup(Path::new(arg(1)?))?;
             print_json(json!({"generation":d.store.generation,"verified":true}))
         }
@@ -262,6 +280,7 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             let mut offset = 0;
             let mut expected = None;
             let mut fields = Vec::new();
+            let mut legacy = false;
             let mut q = match cmd {
                 "verify" | "next" => {
                     let receipt = d.receipt(arg(1)?, cmd == "next")?;
@@ -275,7 +294,9 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                     receipt.query.clone()
                 }
                 "sql" => {
-                    let (query, projection) = eonloci_core::bind(arg(1)?, arg(2)?)?;
+                    let (query, projection, old) =
+                        eonloci_core::bind_with_semantics(arg(1)?, arg(2)?)?;
+                    legacy = old;
                     fields = projection;
                     query
                 }
@@ -362,6 +383,14 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 page.warnings.push("READ_ONLY_NO_RECEIPT".into())
             }
             let mut out = projected;
+            if cmd == "sql" {
+                out["time_semantics"] = json!("full_period");
+                if legacy {
+                    out["compatibility_notice"] = json!(
+                        "Legacy observed_at upper bound includes only full periods. Use period_end <= $5."
+                    );
+                }
+            }
             out["warnings"] = json!(page.warnings);
             out["digest"] = json!(digest);
             out["receipt_id"] = json!(id);

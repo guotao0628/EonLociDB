@@ -106,6 +106,10 @@ impl Store {
         let expected = sum.finalize();
         dirty[56..60].copy_from_slice(&expected.to_le_bytes());
         seal(&mut dirty[..PAGE]);
+        budget::disk(
+            &self.root,
+            dirty.len() as u64 + (pages as u64 + 3) * PAGE as u64,
+        )?;
         self.log_commit(&dirty)?;
         self.pool = None;
         let id = self.id;

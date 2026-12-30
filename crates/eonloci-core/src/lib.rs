@@ -207,10 +207,14 @@ pub fn run(
         },
     ))
 }
-pub const SELECT: &str = "SELECT * FROM observations WHERE dataset_id = $1 AND version_id = $2 AND bbox($3) AND observed_at >= $4 AND observed_at < $5 AND rain_mm > $6 ORDER BY observed_at, station_id, observation_id LIMIT $7";
+pub const SELECT: &str = "SELECT * FROM observations WHERE dataset_id = $1 AND version_id = $2 AND bbox($3) AND observed_at >= $4 AND period_end <= $5 AND rain_mm > $6 ORDER BY observed_at, station_id, observation_id LIMIT $7";
 /// Parse the P0 SELECT grammar. All seven placeholders are mandatory and typed.
 /// The WHERE clauses may be reordered, never omitted.
 pub fn bind(sql: &str, args: &str) -> Result<(QueryV1, Vec<String>)> {
+    let (q, fields, _) = bind_with_semantics(sql, args)?;
+    Ok((q, fields))
+}
+pub fn bind_with_semantics(sql: &str, args: &str) -> Result<(QueryV1, Vec<String>, bool)> {
     ensure!(
         sql.len() <= 4096 && sql.is_ascii() && !sql.contains(';'),
         "UNSUPPORTED_SQL"
@@ -260,6 +264,7 @@ pub fn bind(sql: &str, args: &str) -> Result<(QueryV1, Vec<String>)> {
     for word in ["from", "observations", "where"] {
         ensure!(it.next() == Some(word), "UNSUPPORTED_SQL")
     }
+    let mut legacy = false;
     let mut seen = BTreeSet::new();
     loop {
         let mut clause = vec![];
@@ -271,7 +276,11 @@ pub fn bind(sql: &str, args: &str) -> Result<(QueryV1, Vec<String>)> {
             ["version_id", "=", "$2"] => 2,
             ["bbox", "(", "$3", ")"] => 3,
             ["observed_at", ">", "=", "$4"] => 4,
-            ["observed_at", "<", "$5"] => 5,
+            ["observed_at", "<", "$5"] => {
+                legacy = true;
+                5
+            }
+            ["period_end", "<", "=", "$5"] => 5,
             ["rain_mm", ">", "$6"] => 6,
             _ => bail!("UNSUPPORTED_SQL"),
         };
@@ -323,7 +332,7 @@ pub fn bind(sql: &str, args: &str) -> Result<(QueryV1, Vec<String>)> {
         limit,
     };
     q.validate()?;
-    Ok((q, fields))
+    Ok((q, fields, legacy))
 }
 #[cfg(test)]
 mod tests {

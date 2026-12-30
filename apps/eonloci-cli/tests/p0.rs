@@ -603,7 +603,9 @@ fn delta_crash_matrix() {
     ] {
         let t = tempfile::tempdir().unwrap();
         let db = t.path().join("copy");
-        call(base.path(), &["backup", db.to_str().unwrap()]);
+        let image = t.path().join("backup");
+        call(base.path(), &["backup", image.to_str().unwrap()]);
+        call(&image, &["restore", db.to_str().unwrap()]);
         let status = cli(&db)
             .env("EON_TEST_CRASH", cut)
             .args(["revoke", D])
@@ -625,3 +627,6 @@ fn delta_crash_matrix() {
         }
     }
 }
+
+#[path = "p0/reliability.rs"]
+mod reliability;

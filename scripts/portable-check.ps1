@@ -29,7 +29,10 @@ $copy = Join-Path $run 'backup'
 $null = Invoke-Preview @('backup',$copy)
 $db = $copy
 $dest = Join-Path $run 'restored'
-$null = Invoke-Preview @('restore',$dest)
+$health = Invoke-Preview @('doctor','--deep')
+if ($health.receipt_inventory -ne 'verified') { throw 'Missing backup inventory' }
+$restored = Invoke-Preview @('restore',$dest)
+if (!$restored.verified) { throw 'Incomplete restoration' }
 $db = $dest
 $v = Invoke-Preview @('verify',$page.receipt_id)
 if (!$v.verified -or $v.digest -ne $page.digest) { throw 'Recovery mismatch' }

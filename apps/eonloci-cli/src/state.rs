@@ -1,3 +1,4 @@
+mod audit;
 use anyhow::{Context, Result, bail, ensure};
 use eonloci_core::index::Indexes;
 use eonloci_domain::model::*;
@@ -28,6 +29,8 @@ pub struct Directory {
     pub schema: u32,
     pub history: Vec<u32>,
     pub current: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub removed: BTreeSet<String>,
     pub published: BTreeSet<String>,
     pub batches: BTreeMap<String, (String, String)>,
     pub receipts: BTreeMap<String, Receipt>,
@@ -172,8 +175,12 @@ impl Db {
         let m = &s.manifest;
         self.allowed(&m.dataset_id)?;
         let key = format!("{}:{}", m.dataset_id, m.batch_id);
-        if let Some((old, _)) = self.dir.batches.get(&key) {
+        if let Some((old, prior)) = self.dir.batches.get(&key) {
             ensure!(old == &s.source_digest, "IDEMPOTENCY_CONFLICT");
+            ensure!(
+                self.has_snapshot(prior),
+                "BATCH_REMOVED_USE_NEW_BATCH_AND_VERSION"
+            );
             return Ok(false);
         }
         ensure!(
@@ -468,13 +475,22 @@ impl Db {
         self.dir.current.insert(m.dataset_id.clone(), v.into());
         self.save()
     }
-    pub fn remove(&mut self, v: &str) -> Result<()> {
+    fn has_snapshot(&self, v: &str) -> bool {
+        self.records.contains_key(&format!("snapshot/{v}/00000000"))
+    }
+    pub fn remove(&mut self, v: &str, staged: bool) -> Result<()> {
         self.admin()?;
         ensure!(
             !self.dir.current.values().any(|x| x == v),
             "CURRENT_VERSION"
         );
-        ensure!(self.dir.published.remove(v), "VERSION_GONE");
+        ensure!(!v.contains('/') && self.has_snapshot(v), "VERSION_GONE");
+        if staged {
+            ensure!(!self.dir.published.contains(v), "NOT_STAGED");
+        } else {
+            ensure!(self.dir.published.remove(v), "VERSION_GONE");
+        }
+        self.dir.removed.insert(v.into());
         self.dir.counts.remove(v);
         for table in ["zones", "snapshot", "obs", "index"] {
             let prefix = format!("{table}/{v}/");

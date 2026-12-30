@@ -130,7 +130,43 @@ fn rows<T: serde::de::DeserializeOwned>(
     }
     Ok(())
 }
+const FILE_LIMIT: u64 = 64 * 1024 * 1024;
+fn budget(name: &str, max: u64) -> Result<u64> {
+    match std::env::var(name) {
+        Ok(s) => s
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0 && *n <= max)
+            .context("INVALID_BUDGET"),
+        Err(std::env::VarError::NotPresent) => Ok(max),
+        _ => anyhow::bail!("INVALID_BUDGET"),
+    }
+}
+fn preflight(dir: &Path) -> Result<()> {
+    let limit = budget("EONLOCI_INPUT_BYTES", 128 * 1024 * 1024)?;
+    let mut total = 0;
+    for file in [
+        "manifest.json",
+        "stations.csv",
+        "observations.csv",
+        "regions.geojson",
+        "mapping.json",
+        "grid.tif",
+    ] {
+        let path = dir.join(file);
+        if !path.try_exists()? {
+            continue;
+        }
+        let n = path.metadata()?.len();
+        ensure!(n <= FILE_LIMIT, "INPUT_TOO_LARGE {file} {FILE_LIMIT}");
+        total += n;
+        ensure!(total <= limit, "INPUT_BUDGET {file} {limit}");
+    }
+    Ok(())
+}
 pub fn batch(dir: &Path) -> Result<Snapshot> {
+    preflight(dir)?;
+    let memory = budget("EONLOCI_IMPORT_BYTES", 2 * 1024 * 1024 * 1024)?;
     let mut inputs = BTreeMap::new();
     for name in [
         "manifest.json",
@@ -180,6 +216,10 @@ pub fn batch(dir: &Path) -> Result<Snapshot> {
     let mut ids = HashSet::new();
     let mut sources = HashSet::new();
     let mut observations = vec![];
+    // Estimate retained inputs, decoded strings, duplicate checks, sort and page staging.
+    let base =
+        inputs.values().map(|b| b.len() as u64).sum::<u64>() * 5 + stations.len() as u64 * 192;
+    ensure!(base <= memory, "IMPORT_BUDGET metadata {memory}");
     rows(
         &inputs["observations.csv"],
         &map,
@@ -211,6 +251,10 @@ pub fn batch(dir: &Path) -> Result<Snapshot> {
                         "missing"
                     },
                 "QUALITY_MISMATCH"
+            );
+            ensure!(
+                base + (observations.len() as u64 + 1) * 768 <= memory,
+                "IMPORT_BUDGET observations {memory}"
             );
             observations.push(ReadingV1 {
                 observation_id: r.observation_id,
@@ -285,6 +329,11 @@ pub fn batch(dir: &Path) -> Result<Snapshot> {
     }
     let raster = if let Some(spec) = manifest.asset.clone() {
         let bytes = load(&dir.join("grid.tif")).context("MISSING_ASSET")?;
+        ensure!(
+            base + observations.len() as u64 * 768 + bytes.len() as u64 + 32 * 1024 * 1024
+                <= memory,
+            "IMPORT_BUDGET raster {memory}"
+        );
         let img = raster(&bytes, spec)?;
         inputs.insert("grid.tif", bytes);
         Some(img)

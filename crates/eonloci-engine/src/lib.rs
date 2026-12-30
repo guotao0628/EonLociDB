@@ -1,5 +1,21 @@
 //! Single-writer copy-on-checkpoint store. Logical records are independent of page slots.
+mod backup;
+mod budget;
 mod delta;
+fn sync_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(path)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+fn fault(stage: &str) -> Result<()> {
+    ensure!(
+        !cfg!(debug_assertions) || std::env::var("EON_TEST_IO").as_deref() != Ok(stage),
+        "IO_INJECTED {stage}"
+    );
+    Ok(())
+}
 mod dirty;
 mod pool;
 use anyhow::{Context, Result, ensure};
@@ -40,6 +56,7 @@ pub struct Store {
     pub reclaimed_bytes: u64,
     pub data_bytes_written: usize,
     pub role: Role,
+    pub degraded: bool,
     poison: bool,
     pool: Option<pool::Pool>,
     pub total_pages: u64,
@@ -183,18 +200,59 @@ impl Store {
     pub fn create(root: &Path) -> Result<()> {
         fs::create_dir_all(root)?;
         let _guard = Self::lock(root)?;
-        ensure!(
-            fs::read_dir(root)?.all(|e| e.is_ok_and(|e| e.file_name() == "db.lock")),
-            "DIRECTORY_NOT_EMPTY"
-        );
+        let marker = root.join(".initializing");
+        let retry = marker.try_exists()? && !root.join("identity").try_exists()?;
+        if retry {
+            let pending = read(&marker)?;
+            ensure!(
+                pending.len() <= PAGE
+                    && (pending.len() < PAGE
+                        || valid(&pending)
+                            && pending.starts_with(b"EONDB001")
+                            && number(&pending, 24) == 0),
+                "BAD_INIT_MARKER"
+            );
+            for slot in ["meta0", "meta1", "data0", "data1", "wal"] {
+                let path = root.join(slot);
+                if path.try_exists()? {
+                    let bytes = read(&path)?;
+                    ensure!(
+                        bytes.len() <= PAGE
+                            && (slot != "wal" || bytes.is_empty())
+                            && (!valid(&bytes) || number(&bytes, 24) == 0),
+                        "DIRECTORY_NOT_EMPTY"
+                    );
+                }
+            }
+        }
+        for item in fs::read_dir(root)? {
+            let f = item?;
+            let n = f.file_name();
+            ensure!(
+                n == "db.lock"
+                    || retry
+                        && f.file_type()?.is_file()
+                        && matches!(
+                            n.to_str(),
+                            Some(".initializing" | "data0" | "data1" | "meta0" | "meta1" | "wal")
+                        ),
+                "DIRECTORY_NOT_EMPTY"
+            );
+        }
         let id = *uuid::Uuid::new_v4().as_bytes();
+        write_sync(&marker, &header(id, 0, 0))?;
+        sync_dir(root)?;
         let bytes = encode(id, 0, &Records::new())?;
         for i in 0..2 {
             write_sync(&root.join(format!("data{i}")), &bytes)?;
+            cut("init-data");
+            fault("init-write")?;
             write_sync(&root.join(format!("meta{i}")), &header(id, 0, 1))?;
         }
         write_sync(&root.join("wal"), &[])?;
-        write_sync(&root.join("identity"), &header(id, 0, 0))?;
+        sync_dir(root)?;
+        fs::rename(marker, root.join("identity"))?;
+        sync_dir(root)?;
         Ok(())
     }
     pub fn open(root: &Path, role: Role) -> Result<(Self, Records)> {
@@ -202,6 +260,9 @@ impl Store {
     }
     pub fn open_mode(root: &Path, role: Role, partial: bool) -> Result<(Self, Records)> {
         let lock = Self::lock(root)?;
+        ensure!(!root.join(".initializing").try_exists()?, "INIT_INCOMPLETE");
+        let image = root.join(backup::MANIFEST).try_exists()?;
+
         let b = read(&root.join("identity"))?;
         ensure!(b.len() == PAGE, "CORRUPT_IDENTITY");
         ensure!(&b[..8] == b"EONDB001", "UNSUPPORTED_FORMAT");
@@ -209,7 +270,11 @@ impl Store {
         let id = b[8..24].try_into().unwrap();
         let mut metas = vec![];
         for i in 0..2 {
-            let m = read(&root.join(format!("meta{i}")))?;
+            let path = root.join(format!("meta{i}"));
+            if !path.try_exists()? {
+                continue;
+            }
+            let m = read(&path)?;
             if valid(&m) {
                 ensure!(
                     &m[..8] == b"EONDB001" && short(&m, 40) == PAGE,
@@ -219,6 +284,7 @@ impl Store {
                 metas.push((number(&m, 24), number(&m, 32)));
             }
         }
+        let degraded = metas.len() == 1;
         let (seq, pages) = metas.into_iter().max().context("CORRUPT_METADATA")?;
         let mut db = Self {
             root: root.into(),
@@ -231,7 +297,12 @@ impl Store {
             dirty_pages: 0,
             reclaimed_bytes: 0,
             data_bytes_written: 0,
-            role,
+            role: if degraded || image {
+                Role::Reader
+            } else {
+                role
+            },
+            degraded,
             poison: false,
             pool: None,
             total_pages: pages,
@@ -239,6 +310,24 @@ impl Store {
         };
         let log = root.join("wal");
         let wal = read(&log)?;
+        if image {
+            ensure!(wal.is_empty(), "BACKUP_WAL_NOT_EMPTY");
+            db.check_manifest()?;
+        }
+        if degraded {
+            ensure!(wal.is_empty(), "DEGRADED_WAL");
+            // A single mirror can only establish a generation after a full read.
+            let other = root.join(format!("data{}", 1 - seq % 2));
+            if other.try_exists()? && other.metadata()?.len() > 0 {
+                let mut first = [0; PAGE];
+                File::open(other)?.read_exact(&mut first)?;
+                ensure!(
+                    valid(&first) && first[8..24] == id && number(&first, 24) <= seq,
+                    "AMBIGUOUS_GENERATION"
+                );
+            }
+            db.partial = false;
+        }
         if !wal.is_empty() {
             if wal.ends_with(b"COMMIT01") {
                 ensure!(wal.len() >= PAGE + 12, "CORRUPT_WAL");
@@ -316,7 +405,7 @@ impl Store {
         };
         let mut pool = pool::Pool::new(file, capacity);
         let mut rows = Records::new();
-        if partial {
+        if db.partial {
             db.pool = Some(pool);
             return Ok((db, rows));
         }
@@ -428,7 +517,10 @@ impl Store {
             .generation
             .checked_add(1)
             .context("GENERATION_OVERFLOW")?;
+        let size = budget::encoded_size(records)?;
+        budget::disk(&self.root, 2 * size as u64 + PAGE as u64 * 3)?;
         let bytes = encode(self.id, seq, records)?;
+        debug_assert_eq!(bytes.len(), size);
         let delta = self.journal(seq, &bytes)?;
         let journal = delta.as_deref().unwrap_or(&bytes);
         self.encoded_pages = bytes.len() / PAGE;
@@ -447,10 +539,13 @@ impl Store {
         let mut f = File::create(self.root.join("wal"))?;
         f.write_all(&journal[..PAGE / 2])?;
         cut("partial");
+        fault("wal-write")?;
         f.write_all(&journal[PAGE / 2..])?;
         cut("append");
+        fault("wal-sync")?;
         f.write_all(&hash(journal).to_le_bytes())?;
         f.write_all(b"COMMIT01")?;
+        fault("commit-sync")?;
         f.sync_all()?;
         cut("synced");
         drop(f);
@@ -473,7 +568,10 @@ impl Store {
         f.write_all(&hash(bytes).to_le_bytes())?;
         f.sync_all()?;
         drop(f);
+        cut("receipt");
+        fault("receipt-sync")?;
         fs::rename(tmp, path)?;
+        sync_dir(&self.root)?;
         Ok(())
     }
     pub fn receipt(&self, key: &str) -> Result<Vec<u8>> {
@@ -492,25 +590,6 @@ impl Store {
             "BAD_RECEIPT"
         );
         Ok(b[16..b.len() - 4].to_vec())
-    }
-    pub fn backup(&self, dest: &Path) -> Result<()> {
-        ensure!(!self.poison && self.role == Role::Admin, "ACCESS_DENIED");
-        fs::create_dir(dest)?;
-        for name in ["data0", "data1", "meta0", "meta1", "wal", "identity"] {
-            let data = read(&self.root.join(name))?;
-            write_sync(&dest.join(name), &data)?;
-        }
-        for item in fs::read_dir(&self.root)? {
-            let item = item?;
-            let name = item.file_name();
-            if let Some(key) = name.to_str().and_then(|n| n.strip_suffix(".receipt")) {
-                self.receipt(key)?;
-                write_sync(&dest.join(&name), &read(&item.path())?)?;
-            }
-        }
-        let (copy, _) = Self::open(dest, Role::Reader)?;
-        ensure!(copy.generation == self.generation, "BACKUP_MISMATCH");
-        Ok(())
     }
 }
 #[cfg(test)]

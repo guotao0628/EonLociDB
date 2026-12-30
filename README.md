@@ -4,8 +4,8 @@ EonLociDB 是面向智能体与地理应用的时空数据库。单机 CLI 支�
 
 EonLociDB is a spatiotemporal database for AI agents and geospatial applications. The local CLI imports observations, filters by place and time, verifies results and restores backups.
 
-**v0.1.2 单机 CLI 正式版 · Stable local CLI**
-[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English](https://guotao0628.github.io/EonLociDB-website/en/) · [Windows x64](https://guotao0628.github.io/EonLociDB-website/downloads/) · [Release notes](https://github.com/guotao0628/EonLociDB/releases/tag/v0.1.2) · [Apache-2.0](LICENSE) · [官网源码 / Website](https://github.com/guotao0628/EonLociDB-website)
+**v0.1.3 单机 CLI 源码 · Local CLI source**
+[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English](https://guotao0628.github.io/EonLociDB-website/en/) · [Windows x64](https://guotao0628.github.io/EonLociDB-website/downloads/) · [更新记录 / Changes](CHANGELOG.md) · [Apache-2.0](LICENSE) · [官网源码 / Website](https://github.com/guotao0628/EonLociDB-website)
 
 限可信单用户环境和可重建数据。Windows x64 便携包未签名，Linux 仅验证了源码构建。请勿用于生产、多用户托管或唯一数据副本。
 
@@ -16,6 +16,12 @@ Use reproducible data in a trusted single-user environment. The Windows x64 ZIP 
 
 **Database development takes priority.** Website v0.4.5 is frozen until the next stable database release is published and verified. See the [release policy](docs/RELEASE_POLICY.md).
 
+## v0.1.3 可靠性更新 · Reliability
+
+备份增加 SHA-256 清单，恢复在校验完成后才交付目标目录。使用 `doctor --deep` 检查版本、索引与回执，使用 `staged` 查看冲突批次，管理员可通过 `discard VERSION` 撤销暂存。旧备份须确认来源并显式使用 `restore DEST --legacy`。详见[恢复与升级手册](docs/RELIABILITY.md)。
+
+Backups now include a SHA-256 inventory. Restore publishes a fresh directory after validation. Inspect versions and receipts with `doctor --deep`. Use `staged` to inspect pending batches and `discard VERSION` to abandon one. Only use `--legacy` for known older backups. See the [recovery guide](docs/RELIABILITY.md).
+
 ## 版本与开发资源 · Releases and resources
 
 [版本文档](https://guotao0628.github.io/EonLociDB-website/versions/) · [Workbench](https://guotao0628.github.io/EonLociDB-website/en/workbench/) · [样例数据](https://guotao0628.github.io/EonLociDB-website/samples/) · [Performance lab](https://guotao0628.github.io/EonLociDB-website/en/performance/) · [SDK](https://guotao0628.github.io/EonLociDB-website/sdk/) · [Agent case](https://guotao0628.github.io/EonLociDB-website/en/cases/) · [教学](https://guotao0628.github.io/EonLociDB-website/teaching/) · [SBOM](https://guotao0628.github.io/EonLociDB-website/sbom.cdx.json)
@@ -24,7 +30,9 @@ Use reproducible data in a trusted single-user environment. The Windows x64 ZIP 
 
 在可信单机上使用固定版本查询和回执。当前应用集成通过 CLI 完成，独立 SDK 和 MCP 服务仍在规划中。Use pinned queries and receipts on a trusted machine. Integrations use the CLI. Standalone SDKs and MCP remain planned.
 
-## Windows x64 · 便携包 / Portable CLI
+## Windows x64 · 已发布的 v0.1.2 便携包 / Previous v0.1.2 package
+
+以下下载和官网资料对应 v0.1.2。v0.1.3 请按下文构建。These links cover v0.1.2. Build v0.1.3 from source below.
 
 [下载 ZIP / Download](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/EonLociDB-v0.1.2-windows-x86_64.zip) · [SHA256SUMS.txt](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/SHA256SUMS.txt)
 
@@ -72,7 +80,7 @@ flowchart LR
 ```sh
 git clone https://github.com/guotao0628/EonLociDB.git
 cd EonLociDB
-git checkout --detach v0.1.2
+git checkout --detach v0.1.3
 cargo fetch --locked
 cargo test --workspace --locked --offline
 cargo run --locked --offline -p eonloci-cli -- example
@@ -115,7 +123,7 @@ $result.rows
 - 单输入文件上限 64 MiB，事务页集上限 256 MiB。写入时预留额外内存。Single input file limit 64 MiB, transaction page set limit 256 MiB. Allow additional memory for writes.
 - --role 默认为 admin。调用者可自选角色，请用操作系统权限隔离数据库目录。Local roles are caller-selected, with admin as default. They provide no authentication. Restrict directory access through the OS.
 - 普通 JSON 查询生成回执，分页游标有效 15 分钟。只读模式不写回执，CSV 仅导出当前页。Standard JSON queries issue receipts. Cursors expire after 15 minutes. Read-only queries create no receipts. CSV exports only the current page.
-- 升级前停写，用旧版 backup 备份，用新版 restore 到新目录。运行 doctor、catalog 和 verify 后再切换。增量日志须使用 v0.1.2 或兼容版本恢复。回退时用旧程序把原备份恢复至另一空目录。Stop writes and back up with the old CLI. Restore to a fresh directory using the new CLI and check doctor, catalog and verify. Replay incremental logs with v0.1.2 or a compatible version. For rollback, restore the original backup separately with the old CLI.
+- 升级前停写，用旧版 backup 备份，旧备份用新版 restore DEST --legacy 到新目录。运行 doctor、catalog 和 verify 后再切换。增量日志须使用 v0.1.2 或兼容版本恢复。回退时用旧程序把原备份恢复至另一空目录。Stop writes and back up with the old CLI. Use restore DEST --legacy for a known older image and check doctor, catalog and verify. Replay incremental logs with v0.1.2 or a compatible version. For rollback, restore the original backup separately with the old CLI.
 - 校验异常时停止写入并保留原目录。On integrity errors, stop writes and preserve the original directory.
 
 ## 开发路线图 · Roadmap

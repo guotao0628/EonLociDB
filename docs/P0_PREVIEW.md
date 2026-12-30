@@ -1,4 +1,6 @@
-# EonLociDB v0.1.2 单机 CLI
+# EonLociDB v0.1.3 单机 CLI
+
+新增清单校验、暂存撤销、降级读取及资源预算。请先阅读[恢复与升级手册](RELIABILITY.md)。下方标注旧版的测量保留原适用范围。
 
 ## 目录更新与容量
 
@@ -114,7 +116,7 @@ $result.rows
 - 支持参数化 SELECT 子集。投影可为星号或已登记列，六个 AND 条件必须齐全，可换序。固定排序。依次绑定数据集、版本、矩形、开始、结束、雨量下界、页长。只接受严格类型的 JSON 参数数组。禁止多语句与任意执行。示例如下。
 
 ~~~powershell
-$sql = 'SELECT station_id,rain_mm FROM observations WHERE dataset_id=$1 AND version_id=$2 AND bbox($3) AND observed_at >= $4 AND observed_at < $5 AND rain_mm > $6 ORDER BY observed_at,station_id,observation_id LIMIT $7'
+$sql = 'SELECT station_id,rain_mm FROM observations WHERE dataset_id=$1 AND version_id=$2 AND bbox($3) AND observed_at >= $4 AND period_end <= $5 AND rain_mm > $6 ORDER BY observed_at,station_id,observation_id LIMIT $7'
 $params = '["00000000-0000-4000-8000-000000000001","00000000-0000-4000-8000-000000000002",[110,30,110.1,30.1],"2026-01-01T08:00:00Z","2026-01-01T09:00:00Z",30,100]'
 & $cli sql $sql $params
 ~~~

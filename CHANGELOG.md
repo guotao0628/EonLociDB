@@ -1,5 +1,13 @@
 # 版本记录
 
+## v0.1.3 · 数据完整性、版本管理与故障恢复
+
+- 新备份增加库标识、代次、文件大小和 SHA-256 清单。恢复到新目录前校验副本。已知旧备份需显式使用 restore DEST --legacy，返回 verified=false。
+- 单元数据槽失效时限制写入，增加 doctor --deep、staged、discard VERSION。删除或撤销后保留批次及版本 ID，重导需换用两个新标识。
+- 参数 SQL 推荐 period_end <= $5，旧语法保留完整时段语义。增加导入、完整提交及磁盘预算检查。
+- 页格式 1、目录模式 1 保持不变。回退请使用升级前备份及原程序。新增故障注入、清单损坏和分块分页回归测试。详见[运维手册](docs/RELIABILITY.md)。
+- Scope remains a trusted single-user CLI. Backup inventories, staged-version controls, resource checks and diagnostics are detailed in the [recovery guide](docs/RELIABILITY.md).
+
 ## v0.1.2 · 单机数据库增量编码与检查点优化
 
 - 发布已准备的大版本、切换版本和变更授权时，布局允许则只编码目录区，按脏页记日志。

@@ -15,6 +15,13 @@ $null=Invoke-DatabaseCheck $Previous old @('publish',$s.version_id)
 $first=Invoke-DatabaseCheck $Previous old @('query',$query)
 if (($first.rows.station_id -join ',') -ne 'B,C' -or !$first.receipt_id) { throw 'baseline' }
 $null=Invoke-DatabaseCheck $Previous old @('backup',(Join-Path $work 'before'))
+if (!(Test-Path (Join-Path $work 'before/backup.json'))) {
+$legacy=Invoke-DatabaseCheck $Candidate before @('restore',(Join-Path $work 'legacy'),'--legacy')
+if ($legacy.verified -or $legacy.scope -ne 'legacy_files_only') { throw 'legacy scope' }
+$null=Invoke-DatabaseCheck $Candidate legacy @('doctor','--deep')
+$replay=Invoke-DatabaseCheck $Candidate legacy @('verify',$first.receipt_id)
+if (!$replay.verified) { throw 'legacy replay' }
+}
 $null=Invoke-DatabaseCheck $Candidate old @('migrate')
 $null=Invoke-DatabaseCheck $Candidate old @('reindex',$s.version_id)
 $second=Invoke-DatabaseCheck $Candidate old @('query',$query)
