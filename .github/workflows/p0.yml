@@ -32,11 +32,33 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/preview.ps1
-      - if: runner.os == 'Windows'
+      - name: Check stable release branch
+        if: runner.os == 'Windows' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')
+        id: stable
+        shell: pwsh
+        run: |
+          $version = ./scripts/version.ps1
+          if ($version -cnotmatch '^\d+\.\d+\.\d+$' -or $env:GITHUB_REF_NAME -cne "release/v$version") { throw 'Stable version mismatch' }
+          'ready=true' >> $env:GITHUB_OUTPUT
+      - name: Build and test Windows installer
+        if: steps.stable.outputs.ready == 'true'
+        shell: pwsh
+        run: |
+          $wix = Join-Path $env:RUNNER_TEMP 'wix314'
+          Invoke-WebRequest 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile "$wix.zip"
+          if ((Get-FileHash "$wix.zip").Hash -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') { throw 'WiX checksum mismatch' }
+          Expand-Archive -LiteralPath "$wix.zip" -DestinationPath $wix
+          ./scripts/msi.ps1 -WixBin $wix
+          ./scripts/msi-check.ps1 -Package (Get-Item target/EonLociDB-*.msi).FullName
+      - if: steps.stable.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: windows-bundle
-          path: target/EonLociDB-*.zip
+          retention-days: 3
+          path: |
+            target/EonLociDB-*.zip
+            target/EonLociDB-*.msi
+            target/EonLociDB-*-SHA256SUMS.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -44,6 +66,7 @@ jobs:
           name: synthetic-input-${{ matrix.os }}
           path: fixtures/rain/
   portable:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')
     needs: test
     runs-on: windows-latest
     steps:
@@ -53,7 +76,11 @@ jobs:
       - shell: pwsh
         run: |
           $zip = Get-Item EonLociDB-*.zip
-          (Get-FileHash $zip.FullName).Hash
+          $msi = Get-Item EonLociDB-*.msi
+          $sums = Get-Content EonLociDB-*-SHA256SUMS.txt
+          foreach ($file in $msi,$zip) {
+            if ($sums -notcontains "$((Get-FileHash $file.FullName).Hash)  $($file.Name)") { throw 'Checksum mismatch' }
+          }
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath unpacked
           $test = Get-ChildItem unpacked -Recurse -Filter portable-check.ps1
           if (@($test).Count -ne 1) { throw 'Expected one portable check' }

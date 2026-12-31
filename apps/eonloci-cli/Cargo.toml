@@ -5,6 +5,9 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "eonloci_session"
+
 [dependencies]
 eonloci-domain.workspace = true
 eonloci-engine.workspace = true
@@ -16,6 +19,4 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
 tempfile = "3"

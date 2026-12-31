@@ -1,8 +1,10 @@
 mod audit;
+mod query;
 use anyhow::{Context, Result, bail, ensure};
 use eonloci_core::index::Indexes;
 use eonloci_domain::model::*;
 use eonloci_engine::{Records, Role, Store};
+pub use query::Execution;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -15,6 +17,10 @@ pub struct Receipt {
     #[serde(default)]
     pub fields: Vec<String>,
     pub query: QueryV1,
+    #[serde(default)]
+    pub after: Option<eonloci_core::Key>,
+    #[serde(default)]
+    pub last: Option<eonloci_core::Key>,
     pub offset: usize,
     pub digest: String,
     pub policy: u64,
@@ -26,6 +32,8 @@ pub struct Receipt {
 pub struct Directory {
     #[serde(default)]
     pub counts: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub block_rows: BTreeMap<String, usize>,
     pub schema: u32,
     pub history: Vec<u32>,
     pub current: BTreeMap<String, String>,
@@ -33,6 +41,8 @@ pub struct Directory {
     pub removed: BTreeSet<String>,
     pub published: BTreeSet<String>,
     pub batches: BTreeMap<String, (String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub retained: BTreeSet<String>,
     pub receipts: BTreeMap<String, Receipt>,
     pub revoked: BTreeSet<String>,
     pub policy: u64,
@@ -114,6 +124,11 @@ fn blob(records: &Records, key: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 impl Db {
+    fn width(&self, v: &str) -> Result<usize> {
+        let n = self.dir.block_rows.get(v).copied().unwrap_or(BLOCK);
+        ensure!(matches!(n, 64 | 128 | 256 | 512 | 1024), "BAD_BLOCK_SIZE");
+        Ok(n)
+    }
     pub fn open(path: &Path, role: Role, partial: bool) -> Result<Self> {
         let (mut store, mut records) = Store::open_mode(path, role, partial)?;
         if store.paged() {
@@ -170,7 +185,11 @@ impl Db {
         ensure!(!self.dir.revoked.contains(dataset), "ACCESS_DENIED");
         Ok(())
     }
-    pub fn stage(&mut self, s: &Snapshot) -> Result<bool> {
+    pub(crate) fn stage(
+        &mut self,
+        s: &Snapshot,
+        runs: eonloci_connect::Runs,
+    ) -> Result<(bool, u64)> {
         self.write()?;
         let m = &s.manifest;
         self.allowed(&m.dataset_id)?;
@@ -181,7 +200,7 @@ impl Db {
                 self.has_snapshot(prior),
                 "BATCH_REMOVED_USE_NEW_BATCH_AND_VERSION"
             );
-            return Ok(false);
+            return Ok((false, 0));
         }
         ensure!(
             !self.dir.batches.values().any(|(_, v)| v == &m.version_id),
@@ -192,37 +211,26 @@ impl Db {
             "PARENT_CONFLICT"
         );
         let version = &m.version_id;
-        let base = Snapshot {
-            manifest: s.manifest.clone(),
-            source_digest: s.source_digest.clone(),
-            stations: s.stations.clone(),
-            observations: vec![],
-            lines: s.lines.clone(),
-            regions: s.regions.clone(),
-            raster: s.raster.clone(),
-        };
+        let mut pending = Records::new();
         store_blob(
-            &mut self.records,
+            &mut pending,
             &format!("snapshot/{version}"),
-            &serde_json::to_vec(&base)?,
+            &serde_json::to_vec(s)?,
         );
-        let mut rows: Vec<_> = s.observations.iter().collect();
-        rows.sort_by_key(|r| r.observed_at);
-        // Build immutable summaries in physical order while the batch is resident.
-        if rows.len() > BLOCK {
-            let zones: Vec<_> = rows
-                .chunks(BLOCK)
-                .map(|block| Zone::summarize(block.iter().copied()))
-                .collect();
-            self.dir.counts.insert(version.clone(), rows.len());
-            store_blob(
-                &mut self.records,
-                &format!("zones/{version}"),
-                &serde_json::to_vec(&zones)?,
-            );
-        }
-        for (i, r) in rows.into_iter().enumerate() {
-            self.records.insert(
+        let width = match std::env::var("EONLOCI_BLOCK_ROWS") {
+            Ok(s) => s
+                .parse::<usize>()
+                .ok()
+                .filter(|n| matches!(n, 64 | 128 | 256 | 512 | 1024))
+                .context("BAD_BLOCK_SIZE")?,
+            Err(_) => BLOCK,
+        };
+        let mut block = Vec::with_capacity(width);
+        let mut zones = vec![];
+        let n = runs.count;
+        let mut i = 0;
+        let spill = runs.finish(|r| {
+            pending.insert(
                 format!("obs/{version}/{i:010}"),
                 serde_json::to_vec(&(
                     &r.observation_id,
@@ -233,12 +241,32 @@ impl Db {
                     &r.source_id,
                 ))?,
             );
+            i += 1;
+            block.push(r);
+            if n > BLOCK && (block.len() == width || i == n) {
+                zones.push(Zone::summarize(block.iter()));
+                block.clear();
+            }
+            Ok(())
+        })?;
+        ensure!(n == i, "BAD_COUNT");
+        if n > BLOCK {
+            if width != BLOCK {
+                self.dir.block_rows.insert(version.clone(), width);
+            }
+            self.dir.counts.insert(version.clone(), n);
+            store_blob(
+                &mut pending,
+                &format!("zones/{version}"),
+                &serde_json::to_vec(&zones)?,
+            );
         }
+        self.records.append(&mut pending);
         self.dir
             .batches
             .insert(key, (s.source_digest.clone(), version.clone()));
         self.save()?;
-        Ok(true)
+        Ok((true, spill))
     }
     fn raw(&self, v: &str) -> Result<Snapshot> {
         ensure!(!v.contains('/'), "BAD_ID");
@@ -254,7 +282,7 @@ impl Db {
         }
         Ok(s)
     }
-    fn push_row(s: &mut Snapshot, r: &[u8]) -> Result<()> {
+    fn decode_row(s: &Snapshot, r: &[u8]) -> Result<ReadingV1> {
         let row = if r.first() == Some(&b'[') {
             let (observation_id, station_id, observed_at, rain_milli, source_row, source_id): (
                 String,
@@ -277,7 +305,10 @@ impl Db {
         } else {
             serde_json::from_slice(r)?
         };
-        s.observations.push(row);
+        Ok(row)
+    }
+    fn push_row(s: &mut Snapshot, r: &[u8]) -> Result<()> {
+        s.observations.push(Self::decode_row(s, r)?);
         Ok(())
     }
     pub fn get(&self, v: &str) -> Result<Snapshot> {
@@ -307,73 +338,6 @@ impl Db {
         let rows = count.unwrap_or(s.observations.len());
         Ok((s, rows))
     }
-    pub fn resolve(&mut self, q: &mut QueryV1, plan: eonloci_core::Plan) -> Result<Snapshot> {
-        q.validate()?;
-        self.allowed(&q.dataset_id)?;
-        let v = q
-            .version_id
-            .get_or_insert_with(|| {
-                self.dir
-                    .current
-                    .get(&q.dataset_id)
-                    .cloned()
-                    .unwrap_or_default()
-            })
-            .clone();
-        ensure!(self.dir.published.contains(&v), "VERSION_GONE");
-        if self.store.paged() {
-            self.records.clear();
-            self.fetch(&format!("snapshot/{v}"))?;
-            if let Some(&count) = self.dir.counts.get(&v) {
-                let mut s = self.get(&v)?;
-                ensure!(s.manifest.dataset_id == q.dataset_id, "VERSION_GONE");
-                let mut intervals = Vec::new();
-                if matches!(plan, eonloci_core::Plan::Scan) {
-                    intervals.push((0, count));
-                } else {
-                    let key = format!("zones/{v}");
-                    self.fetch(&key)?;
-                    let zones: Vec<Zone> = serde_json::from_slice(&blob(&self.records, &key)?)?;
-                    ensure!(zones.len() == count.div_ceil(BLOCK), "BAD_ZONES");
-                    let mut i = 0;
-                    while i < zones.len() {
-                        if !zones[i].matches(q, plan) {
-                            i += 1;
-                            continue;
-                        }
-                        let lo = i * BLOCK;
-                        while i < zones.len() && zones[i].matches(q, plan) {
-                            i += 1
-                        }
-                        let hi = count.min(i * BLOCK);
-                        intervals.push((lo, hi));
-                    }
-                }
-                for (lo, hi) in intervals {
-                    let mut expected = lo;
-                    self.store.visit(
-                        &format!("obs/{v}/{lo:010}"),
-                        &format!("obs/{v}/{hi:010}"),
-                        |key, r| {
-                            ensure!(key == format!("obs/{v}/{expected:010}"), "BAD_COUNT");
-                            expected += 1;
-                            Self::push_row(&mut s, &r)
-                        },
-                    )?;
-                    ensure!(expected == hi, "BAD_COUNT");
-                }
-                return Ok(s);
-            } else {
-                self.fetch(&format!("obs/{v}"))?;
-                if !matches!(plan, eonloci_core::Plan::Scan) {
-                    self.fetch(&format!("index/{v}"))?;
-                }
-            }
-        }
-        let s = self.get(&v)?;
-        ensure!(s.manifest.dataset_id == q.dataset_id, "VERSION_GONE");
-        Ok(s)
-    }
     pub fn index(&self, s: &Snapshot) -> Option<Indexes> {
         let bytes = blob(&self.records, &format!("index/{}", s.manifest.version_id)).ok()?;
         if bytes.len() < 64 || bytes[..64] != *digest(&bytes[64..]).as_bytes() {
@@ -386,7 +350,7 @@ impl Db {
             let v = &s.manifest.version_id;
             let zones: Vec<_> = s
                 .observations
-                .chunks(BLOCK)
+                .chunks(self.width(v)?)
                 .map(|rows| Zone::summarize(rows.iter()))
                 .collect();
             let key = format!("zones/{v}");
@@ -446,7 +410,7 @@ impl Db {
                     self.fetch(&key)?;
                     let zones: Vec<Zone> = serde_json::from_slice(&blob(&self.records, &key)?)?;
                     ensure!(
-                        zones.len() == self.dir.counts[v].div_ceil(BLOCK),
+                        zones.len() == self.dir.counts[v].div_ceil(self.width(v)?),
                         "BAD_ZONES"
                     );
                 }
@@ -492,11 +456,64 @@ impl Db {
         }
         self.dir.removed.insert(v.into());
         self.dir.counts.remove(v);
+        self.dir.block_rows.remove(v);
         for table in ["zones", "snapshot", "obs", "index"] {
             let prefix = format!("{table}/{v}/");
             self.records.retain(|k, _| !k.starts_with(&prefix))
         }
         self.save()
+    }
+    pub fn retain_receipt(&mut self, id: &str, keep: bool) -> Result<()> {
+        self.admin()?;
+        let key = uuid::Uuid::parse_str(id)?.simple().to_string();
+        let (stored, _): (String, Receipt) = serde_json::from_slice(&self.store.receipt(&key)?)?;
+        ensure!(stored == id, "BAD_RECEIPT");
+        let changed = if keep {
+            self.dir.retained.insert(key)
+        } else {
+            self.dir.retained.remove(&key)
+        };
+        if changed {
+            self.save()?;
+        }
+        Ok(())
+    }
+    pub fn receipt_report(&self, days: u64, apply: bool) -> Result<serde_json::Value> {
+        self.admin()?;
+        let now = now()?;
+        let cutoff = now.saturating_sub(days.checked_mul(86400).context("BAD_RETENTION")?);
+        let mut expired = vec![];
+        let mut total = 0;
+        let mut active = 0;
+        let mut protected = 0;
+        self.store.receipts(|k, b| {
+            let (id, r): (String, Receipt) = serde_json::from_slice(b)?;
+            ensure!(
+                uuid::Uuid::parse_str(&id)?.simple().to_string() == k,
+                "BAD_RECEIPT"
+            );
+            total += 1;
+            if r.next.is_some() && r.expiry > now {
+                active += 1
+            }
+            if self.dir.retained.contains(k) {
+                protected += 1
+            } else if r.expiry <= cutoff {
+                expired.push(k.to_owned())
+            }
+            Ok(())
+        })?;
+        ensure!(
+            protected == self.dir.retained.len(),
+            "MISSING_RETAINED_RECEIPT"
+        );
+        if apply {
+            self.store.prune_receipts(&expired)?;
+        }
+        Ok(
+            serde_json::json!({"files":total,"protected":protected,"live_cursors":active,"legacy_preserved":self.dir.receipts.len(),
+            "eligible":expired.len(),"removed":if apply{expired.len()}else{0},"days_after_expiry":days}),
+        )
     }
     pub fn receipt(&self, id: &str, cursor: bool) -> Result<Receipt> {
         let r = if let Some(r) = self.dir.receipts.get(id) {
@@ -534,6 +551,8 @@ mod tests {
             Receipt {
                 query: q,
                 offset: 0,
+                after: None,
+                last: None,
                 fields: vec![],
                 digest: "".into(),
                 policy: 0,

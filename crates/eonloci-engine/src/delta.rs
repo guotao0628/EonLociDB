@@ -8,7 +8,7 @@ pub(super) fn delta(b: &[u8]) -> bool {
     b.starts_with(MAGIC) || (!b.is_empty() && MAGIC.starts_with(b))
 }
 
-fn checked_header(b: &[u8], id: [u8; 16], generation: u64) -> Result<(u64, usize)> {
+pub(super) fn checked_header(b: &[u8], id: [u8; 16], generation: u64) -> Result<(u64, usize)> {
     ensure!(
         b.len() >= PAGE && valid(&b[..PAGE]) && b[8..24] == id,
         "CORRUPT_DELTA"
@@ -47,7 +47,7 @@ pub(super) fn incomplete(b: &[u8], id: [u8; 16], generation: u64) -> Result<()> 
     Ok(())
 }
 impl Store {
-    pub(super) fn journal(&self, next: u64, data: &[u8]) -> Result<Option<Vec<u8>>> {
+    pub(super) fn journal(&mut self, next: u64, data: &[u8]) -> Result<Option<Vec<u8>>> {
         let pages = data.len() / PAGE;
         if pages < 3 {
             return Ok(None);
@@ -61,6 +61,7 @@ impl Store {
         for (i, page) in data.as_chunks::<PAGE>().0.iter().enumerate() {
             if (i as u64) < self.total_pages {
                 source.read_exact(&mut prev)?;
+                self.commit_source_bytes += PAGE as u64;
                 if prev[..24] == page[..24]
                     && number(&prev, 24) == self.generation
                     && prev[32..END] == page[32..END]
@@ -81,6 +82,7 @@ impl Store {
         seal(&mut out[..PAGE]);
         Ok(Some(out))
     }
+    #[cfg(test)]
     pub(super) fn expand(&self, b: &[u8]) -> Result<Vec<u8>> {
         let (next, count) = checked_header(b, self.id, self.generation)?;
         ensure!(

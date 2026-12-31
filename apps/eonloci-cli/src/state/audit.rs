@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 impl Db {
-    pub(crate) fn staged(&self) -> Result<Value> {
+    pub fn staged(&self) -> Result<Value> {
         self.admin()?;
         let mut list = vec![];
         for (_, v) in self.dir.batches.values() {
@@ -28,7 +28,7 @@ impl Db {
         Ok(json!(list))
     }
 
-    pub(crate) fn deep(&self) -> Result<Value> {
+    pub fn deep(&self) -> Result<Value> {
         let mut versions = BTreeMap::new();
         let mut removed = 0;
         let mut staged = 0;
@@ -64,7 +64,7 @@ impl Db {
                 ensure!(*count == n, "BAD_COUNT");
                 let expected: Vec<_> = s
                     .observations
-                    .chunks(BLOCK)
+                    .chunks(self.width(v)?)
                     .map(|r| Zone::summarize(r.iter()))
                     .collect();
                 ensure!(

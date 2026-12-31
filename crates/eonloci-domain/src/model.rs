@@ -107,6 +107,14 @@ record!(Row{station_id:String,observation_id:String,observed_at:Time,period_end:
 record!(Page{schema:String,dataset_id:String,version_id:String,units:String,rows:Vec<Row>,missing_in_scope:usize,truncated:bool,warnings:Vec<String>,mode:String});
 impl Raster {
     pub fn sample(&self, [x, y]: Point) -> Result<Option<u16>> {
+        bounds(self.bbox)?;
+        ensure!(
+            self.width > 0
+                && self.height > 0
+                && (self.width as usize).checked_mul(self.height as usize)
+                    == Some(self.pixels.len()),
+            "BAD_RASTER_DIMENSIONS"
+        );
         let [w, s, e, n] = self.bbox;
         ensure!(x >= w && x < e && y > s && y <= n, "OUTSIDE_RASTER");
         let c = (((x - w) / (e - w) * self.width as f64) as usize).min(self.width as usize - 1);

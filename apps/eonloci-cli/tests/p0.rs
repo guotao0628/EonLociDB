@@ -630,3 +630,6 @@ fn delta_crash_matrix() {
 
 #[path = "p0/reliability.rs"]
 mod reliability;
+
+#[path = "p0/session.rs"]
+mod session;

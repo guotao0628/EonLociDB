@@ -2,6 +2,7 @@
 mod backup;
 mod budget;
 mod delta;
+mod recovery;
 fn sync_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(path)?.sync_all()?;
@@ -55,6 +56,8 @@ pub struct Store {
     pub dirty_pages: usize,
     pub reclaimed_bytes: u64,
     pub data_bytes_written: usize,
+    pub commit_source_bytes: u64,
+    pub commit_syncs: u64,
     pub role: Role,
     pub degraded: bool,
     poison: bool,
@@ -137,6 +140,7 @@ fn encode(id: [u8; 16], seq: u64, rows: &Records) -> Result<Vec<u8>> {
     out.extend_from_slice(&p);
     Ok(out)
 }
+#[cfg(test)]
 fn decode(id: [u8; 16], seq: u64, bytes: &[u8]) -> Result<Records> {
     ensure!(
         !bytes.is_empty() && bytes.len().is_multiple_of(PAGE),
@@ -285,7 +289,7 @@ impl Store {
             }
         }
         let degraded = metas.len() == 1;
-        let (seq, pages) = metas.into_iter().max().context("CORRUPT_METADATA")?;
+        let (mut seq, mut pages) = metas.into_iter().max().context("CORRUPT_METADATA")?;
         let mut db = Self {
             root: root.into(),
             _lock: lock,
@@ -297,6 +301,8 @@ impl Store {
             dirty_pages: 0,
             reclaimed_bytes: 0,
             data_bytes_written: 0,
+            commit_source_bytes: 0,
+            commit_syncs: 0,
             role: if degraded || image {
                 Role::Reader
             } else {
@@ -309,13 +315,13 @@ impl Store {
             partial,
         };
         let log = root.join("wal");
-        let wal = read(&log)?;
+        let empty = log.metadata()?.len() == 0;
         if image {
-            ensure!(wal.is_empty(), "BACKUP_WAL_NOT_EMPTY");
+            ensure!(empty, "BACKUP_WAL_NOT_EMPTY");
             db.check_manifest()?;
         }
         if degraded {
-            ensure!(wal.is_empty(), "DEGRADED_WAL");
+            ensure!(empty, "DEGRADED_WAL");
             // A single mirror can only establish a generation after a full read.
             let other = root.join(format!("data{}", 1 - seq % 2));
             if other.try_exists()? && other.metadata()?.len() > 0 {
@@ -328,30 +334,11 @@ impl Store {
             }
             db.partial = false;
         }
-        if !wal.is_empty() {
-            if wal.ends_with(b"COMMIT01") {
-                ensure!(wal.len() >= PAGE + 12, "CORRUPT_WAL");
-                let n = wal.len() - 12;
-                ensure!(
-                    hash(&wal[..n]).to_le_bytes() == wal[n..n + 4],
-                    "CORRUPT_WAL"
-                );
-                let next = number(&wal, 24);
-                ensure!(next == seq || Some(next) == seq.checked_add(1), "WAL_GAP");
-                let expanded;
-                let data = if delta::delta(&wal) {
-                    expanded = db.expand(&wal[..n])?;
-                    &expanded[..]
-                } else {
-                    &wal[..n]
-                };
-                let rows = decode(id, next, data)?;
-                db.pages_read = (data.len() / PAGE) as u64;
-                db.checkpoint(next, data)?;
-                db.total_pages = db.pages_read;
-                db.partial = false; // Recovery decoded the full generation.
-                return Ok((db, rows));
-            }
+        if !empty && db.replay(&log)? {
+            seq = db.generation;
+            pages = db.total_pages;
+        } else if !empty {
+            let wal = read(&log)?;
             if delta::delta(&wal) {
                 delta::incomplete(&wal, id, seq)?;
             } else {
@@ -507,6 +494,7 @@ impl Store {
             }
         }
         self.total_pages = pages;
+        self.commit_syncs = 5;
         Ok(())
     }
     pub fn commit(&mut self, records: &Records) -> Result<()> {
@@ -521,6 +509,7 @@ impl Store {
         budget::disk(&self.root, 2 * size as u64 + PAGE as u64 * 3)?;
         let bytes = encode(self.id, seq, records)?;
         debug_assert_eq!(bytes.len(), size);
+        self.commit_source_bytes = 0;
         let delta = self.journal(seq, &bytes)?;
         let journal = delta.as_deref().unwrap_or(&bytes);
         self.encoded_pages = bytes.len() / PAGE;
@@ -573,6 +562,13 @@ impl Store {
         fs::rename(tmp, path)?;
         sync_dir(&self.root)?;
         Ok(())
+    }
+    pub fn prune_receipts(&self, keys: &[String]) -> Result<()> {
+        ensure!(self.role == Role::Admin && !self.poison, "ACCESS_DENIED");
+        for key in keys {
+            fs::remove_file(self.receipt_path(key)?)?;
+        }
+        sync_dir(&self.root)
     }
     pub fn receipt(&self, key: &str) -> Result<Vec<u8>> {
         let path = self.receipt_path(key)?;

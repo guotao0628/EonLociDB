@@ -1,4 +1,23 @@
 //! Bounded batch import. No writes during validation.
+mod runs;
+pub use runs::Runs;
+use sha2::{Digest, Sha256};
+struct Input {
+    file: File,
+    hash: Sha256,
+    bytes: u64,
+}
+impl Read for Input {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.bytes += n as u64;
+        if self.bytes > FILE_LIMIT {
+            return Err(std::io::Error::other("INPUT_TOO_LARGE"));
+        }
+        self.hash.update(&buf[..n]);
+        Ok(n)
+    }
+}
 use anyhow::{Context, Result, ensure};
 use eonloci_domain::model::*;
 use serde::Deserialize;
@@ -111,7 +130,7 @@ fn raster(data: &[u8], spec: AssetSpec) -> Result<Raster> {
     })
 }
 fn rows<T: serde::de::DeserializeOwned>(
-    input: &[u8],
+    input: impl Read,
     map: &BTreeMap<String, String>,
     name: &str,
     mut apply: impl FnMut(usize, T) -> Result<()>,
@@ -165,15 +184,32 @@ fn preflight(dir: &Path) -> Result<()> {
     Ok(())
 }
 pub fn batch(dir: &Path) -> Result<Snapshot> {
+    let (mut s, runs) = prepare(dir)?;
+    runs.finish(|r| {
+        s.observations.push(r);
+        Ok(())
+    })?;
+    s.observations.sort_unstable_by_key(|r| r.source_row);
+    Ok(s)
+}
+pub fn prepare(dir: &Path) -> Result<(Snapshot, Runs)> {
     preflight(dir)?;
     let memory = budget("EONLOCI_IMPORT_BYTES", 2 * 1024 * 1024 * 1024)?;
     let mut inputs = BTreeMap::new();
+    let mut input = Input {
+        file: File::open(dir.join("observations.csv")).context("observations.csv")?,
+        hash: Sha256::new(),
+        bytes: 0,
+    };
     for name in [
         "manifest.json",
         "stations.csv",
         "observations.csv",
         "regions.geojson",
     ] {
+        if name == "observations.csv" {
+            continue;
+        }
         inputs.insert(name, load(&dir.join(name)).context(name)?);
     }
     let manifest: Manifest = serde_json::from_slice(&inputs["manifest.json"])?;
@@ -200,7 +236,7 @@ pub fn batch(dir: &Path) -> Result<Snapshot> {
     };
     let mut stations = BTreeMap::new();
     rows(
-        &inputs["stations.csv"],
+        inputs["stations.csv"].as_slice(),
         &map,
         "stations.csv",
         |_, s: Station| {
@@ -215,13 +251,13 @@ pub fn batch(dir: &Path) -> Result<Snapshot> {
     )?;
     let mut ids = HashSet::new();
     let mut sources = HashSet::new();
-    let mut observations = vec![];
+    let mut observations = Runs::new()?;
     // Estimate retained inputs, decoded strings, duplicate checks, sort and page staging.
     let base =
         inputs.values().map(|b| b.len() as u64).sum::<u64>() * 5 + stations.len() as u64 * 192;
     ensure!(base <= memory, "IMPORT_BUDGET metadata {memory}");
     rows(
-        &inputs["observations.csv"],
+        &mut input,
         &map,
         "observations.csv",
         |source_row, r: Observation| {
@@ -253,7 +289,7 @@ pub fn batch(dir: &Path) -> Result<Snapshot> {
                 "QUALITY_MISMATCH"
             );
             ensure!(
-                base + (observations.len() as u64 + 1) * 768 <= memory,
+                base + (observations.count as u64 + 1) * 768 <= memory,
                 "IMPORT_BUDGET observations {memory}"
             );
             observations.push(ReadingV1 {
@@ -264,7 +300,7 @@ pub fn batch(dir: &Path) -> Result<Snapshot> {
                 source_row,
                 source_id: r.source_id,
                 point,
-            });
+            })?;
             Ok(())
         },
     )?;
@@ -330,7 +366,7 @@ pub fn batch(dir: &Path) -> Result<Snapshot> {
     let raster = if let Some(spec) = manifest.asset.clone() {
         let bytes = load(&dir.join("grid.tif")).context("MISSING_ASSET")?;
         ensure!(
-            base + observations.len() as u64 * 768 + bytes.len() as u64 + 32 * 1024 * 1024
+            base + observations.count as u64 * 768 + bytes.len() as u64 + 32 * 1024 * 1024
                 <= memory,
             "IMPORT_BUDGET raster {memory}"
         );
@@ -340,21 +376,24 @@ pub fn batch(dir: &Path) -> Result<Snapshot> {
     } else {
         None
     };
-    let source_digest = hash(
-        &inputs
-            .iter()
-            .map(|(k, b)| (k, digest(b)))
-            .collect::<Vec<_>>(),
-    )?;
-    Ok(Snapshot {
-        manifest,
-        source_digest,
-        stations,
-        regions,
-        lines,
+    let mut hashes = inputs
+        .iter()
+        .map(|(&k, b)| (k, digest(b)))
+        .collect::<BTreeMap<_, _>>();
+    hashes.insert("observations.csv", format!("{:x}", input.hash.finalize()));
+    let source_digest = hash(&hashes.into_iter().collect::<Vec<_>>())?;
+    Ok((
+        Snapshot {
+            manifest,
+            source_digest,
+            stations,
+            regions,
+            lines,
+            observations: vec![],
+            raster,
+        },
         observations,
-        raster,
-    })
+    ))
 }
 pub fn csv_page(page: &Page) -> Result<Vec<u8>> {
     let mut w = csv::Writer::from_writer(vec![]);

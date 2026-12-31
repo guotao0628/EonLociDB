@@ -1,21 +1,27 @@
-mod state;
+mod output;
 use anyhow::{Context, Result, bail, ensure};
 use eonloci_connect::{batch, load};
-use eonloci_core::{Indexed, Plan, run};
+use eonloci_core::Plan;
 use eonloci_domain::model::*;
-use eonloci_engine::{Role, Store};
+use eonloci_engine::Store;
+use eonloci_session::*;
 use serde_json::{Value, json};
-use state::*;
+
 use std::{
     env,
     io::Write,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::atomic::AtomicBool,
 };
 fn print_json(v: Value) -> Result<()> {
-    serde_json::to_writer(std::io::stdout().lock(), &v)?;
-    println!();
+    let t = std::time::Instant::now();
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, &v)?;
+    writeln!(out)?;
+    out.flush()?;
+    if std::env::var("EONLOCI_TIMING").as_deref() == Ok("1") {
+        eprintln!("{}", json!({"json_output_us":t.elapsed().as_micros()}));
+    }
     Ok(())
 }
 fn read_query(p: &str) -> Result<QueryV1> {
@@ -64,12 +70,6 @@ fn example() -> Result<String> {
         .collect::<Vec<_>>()
         .join("\n"))
 }
-fn output(path: &str, data: &[u8]) -> Result<()> {
-    let mut f = std::fs::File::create_new(path)?;
-    f.write_all(data)?;
-    f.sync_all()?;
-    Ok(())
-}
 fn execute() -> Result<()> {
     let mut db = env::var_os("EONLOCI_DB")
         .map(PathBuf::from)
@@ -82,6 +82,7 @@ fn execute() -> Result<()> {
     let mut pos = vec![];
     let mut role = Role::Admin;
     let mut plan = Plan::Both;
+    let mut auto = false;
     let mut csv = false;
     let mut dry = false;
     while let Some(a) = args.next() {
@@ -97,6 +98,10 @@ fn execute() -> Result<()> {
             }
             "--plan" => {
                 plan = match args.next().as_deref() {
+                    Some("auto") => {
+                        auto = true;
+                        Plan::Both
+                    }
                     Some("time") => Plan::Time,
                     Some("space") => Plan::Space,
                     Some("scan") => Plan::Scan,
@@ -126,8 +131,10 @@ fn execute() -> Result<()> {
         println!("eonloci-cli [--db DIR] [--role admin|publisher|reader] COMMAND
 example | init | migrate | doctor [--deep] | backup DEST | restore DEST [--legacy]
 import DIR [--dry-run] | publish VERSION | switch VERSION | catalog [QUERY] | describe VERSION
-query QUERY [--plan scan|space|time|both] [--csv] | next RECEIPT | verify RECEIPT
+query QUERY [--plan auto|scan|space|time|both] [--csv] | next RECEIPT | verify RECEIPT
 sql SELECT PARAMS_JSON | map QUERY FILE.png | geojson QUERY FILE.geojson
+export QUERY FILE.csv|FILE.geojson MAX_ROWS
+receipts | retain ID | unretain ID | prune DAYS [--apply]
 sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DATASET | drop-version VERSION | staged | discard VERSION");
         return Ok(());
     }
@@ -167,6 +174,12 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 | "sample"
                 | "catalog"
                 | "describe"
+                | "export"
+                | "receipts"
+                | "prune"
+                | "retain"
+                | "unretain"
+                | "backup"
                 | "publish"
                 | "switch"
                 | "grant"
@@ -190,18 +203,16 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
     ensure!(d.dir.schema == 1, "MIGRATION_REQUIRED");
     match cmd {
         "import" => {
-            d.write()?;
-            let s = batch(Path::new(arg(1)?))?;
-            let staged = d.stage(&s)?;
+            let (s, staged, spill) = d.import(Path::new(arg(1)?))?;
             print_json(
-                json!({"new":staged,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written,"batch":s.manifest.batch_id,"version_id":s.manifest.version_id,"digest":s.source_digest}),
+                json!({"new":staged,"spill_bytes":spill,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written,"batch":s.manifest.batch_id,"version_id":s.manifest.version_id,"digest":s.source_digest}),
             )
         }
         "publish" | "switch" => {
             let v = arg(1)?;
             d.publish(v, cmd == "switch")?;
             print_json(
-                json!({"version_id":v,"generation":d.store.generation,"published":true,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
+                json!({"version_id":v,"generation":d.store.generation,"published":true,"source_bytes":d.store.commit_source_bytes,"syncs":d.store.commit_syncs,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
             )
         }
         "reindex" => {
@@ -209,6 +220,19 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             print_json(
                 json!({"rebuilt":true,"changed":changed,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
             )
+        }
+        "export" => output::export(&mut d, read_query(arg(1)?)?, arg(2)?, arg(3)?.parse()?),
+        "receipts" => print_json(d.receipt_report(30, false)?),
+        "prune" => {
+            ensure!(
+                pos.len() == 2 || (pos.len() == 3 && arg(2)? == "--apply"),
+                "BAD_ARGUMENT"
+            );
+            print_json(d.receipt_report(arg(1)?.parse()?, pos.len() == 3)?)
+        }
+        "retain" | "unretain" => {
+            d.retain_receipt(arg(1)?, cmd == "retain")?;
+            print_json(json!({"retained":cmd=="retain"}))
         }
         "staged" => print_json(d.staged()?),
         "drop-version" | "discard" => {
@@ -278,6 +302,7 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
         }
         "query" | "sql" | "verify" | "next" | "map" | "geojson" => {
             let mut offset = 0;
+            let mut after = None;
             let mut expected = None;
             let mut fields = Vec::new();
             let mut legacy = false;
@@ -287,7 +312,9 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                     if cmd == "verify" {
                         expected = Some(receipt.digest.clone());
                         offset = receipt.offset;
+                        after = receipt.after;
                     } else {
+                        after = receipt.last;
                         offset = receipt.next.context("INVALID_CURSOR")?
                     }
                     fields = receipt.fields.clone();
@@ -302,28 +329,15 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 }
                 _ => read_query(arg(1)?)?,
             };
-            let s = d.resolve(&mut q, plan)?;
             let open_us = opened.elapsed().as_micros();
-            let cancel = AtomicBool::new(false);
-            let zoned = d.store.paged()
-                && d.dir.counts.contains_key(&s.manifest.version_id)
-                && !matches!(plan, Plan::Scan);
-            let (mut page, mut stats) = if zoned || matches!(plan, Plan::Scan) {
-                run(&s, &q, offset, Plan::Scan, &cancel)?
-            } else if let Some(ix) = d.index(&s) {
-                run(&Indexed(&s, &ix), &q, offset, plan, &cancel)?
-            } else {
-                run(&s, &q, offset, Plan::Scan, &cancel)?
-            };
-            if zoned {
-                stats.plan = plan;
-            }
-            stats.input = d
-                .dir
-                .counts
-                .get(&s.manifest.version_id)
-                .copied()
-                .unwrap_or(stats.input);
+            let Execution {
+                snapshot: s,
+                mut page,
+                stats,
+                loaded,
+                metrics,
+                zoned,
+            } = d.query(&mut q, plan, auto, offset, after.as_ref())?;
             let mut projected = serde_json::to_value(&page)?;
             if !fields.is_empty() {
                 ensure!(!csv, "PROJECTION_REQUIRES_JSON");
@@ -348,40 +362,28 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 } else {
                     serde_json::to_vec(&eonloci_maps::geojson(&page))?
                 };
-                output(arg(2)?, &bytes)?;
+                output::single(arg(2)?, &bytes)?;
                 return print_json(
-                    json!({"bytes":bytes.len(),"version_id":page.version_id,"digest":digest}),
+                    json!({"matched":stats.matched,"emitted":page.rows.len(),"truncated":page.truncated,"area":q.area,"time":q.time,"bytes":bytes.len(),"version_id":page.version_id,"digest":digest}),
                 );
             }
             if csv {
                 std::io::stdout().write_all(&eonloci_connect::csv_page(&page)?)?;
+                eprintln!(
+                    "{}",
+                    json!({"area":q.area,"time":q.time,"version_id":page.version_id,"matched":stats.matched,"emitted":page.rows.len(),"truncated":page.truncated})
+                );
                 return Ok(());
             }
+            let receipt_time = std::time::Instant::now();
             let mut id = None;
             let next = page.truncated.then_some(offset + q.limit);
             if role != Role::Reader {
-                let uuid = uuid::Uuid::new_v4();
-                let key = uuid.to_string();
-                d.store.save_receipt(
-                    &uuid.simple().to_string(),
-                    &serde_json::to_vec(&(
-                        &key,
-                        Receipt {
-                            fields,
-                            query: q,
-                            offset,
-                            digest: digest.clone(),
-                            policy: d.dir.policy,
-                            expiry: now()? + 900,
-                            principal: format!("{role:?}"),
-                            next,
-                        },
-                    ))?,
-                )?;
-                id = Some(key)
+                id = Some(d.record(&page, q, offset, after, fields, digest.clone())?)
             } else {
                 page.warnings.push("READ_ONLY_NO_RECEIPT".into())
             }
+            let sync_us = receipt_time.elapsed().as_micros();
             let mut out = projected;
             if cmd == "sql" {
                 out["time_semantics"] = json!("full_period");
@@ -403,16 +405,25 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             out["stats"]["buffer_pages"] = json!(capacity);
             out["stats"]["sequential_reads"] = json!(sequential);
             out["stats"]["cache_hits"] = json!(d.store.hits());
-            out["stats"]["loaded_rows"] = json!(s.observations.len());
+            out["stats"]["loaded_rows"] = json!(loaded);
             out["stats"]["operators"] = json!([{"name":"load_snapshot","pages":d.store.pages_read,"micros":open_us},{"name":"access","pages":0,"input":stats.input,"output":stats.candidates,"micros":stats.access_us},{"name":"predicate","pages":0,"rejected":stats.candidates-stats.matched,"micros":stats.predicate_us},{"name":"order_limit","pages":0,"output":out["rows"].as_array().map_or(0,Vec::len),"micros":stats.order_us}]);
             out["request_id"] = json!(uuid::Uuid::new_v4().to_string());
+            out["stats"]["execution"] = metrics;
+            out["stats"]["receipt_us"] = json!(sync_us);
+            out["stats"]["before_output_us"] = json!(opened.elapsed().as_micros());
+            out["stats"]["open_us"] = json!(open_us);
             print_json(out)
         }
         _ => bail!("UNKNOWN_COMMAND"),
     }
 }
 fn main() -> ExitCode {
-    match execute() {
+    let t = std::time::Instant::now();
+    let result = execute();
+    if std::env::var("EONLOCI_TIMING").as_deref() == Ok("1") {
+        eprintln!("{}", json!({"cli_us":t.elapsed().as_micros()}));
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let message = if let Some(io) = e.downcast_ref::<std::io::Error>() {

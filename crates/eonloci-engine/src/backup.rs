@@ -16,6 +16,9 @@ struct Manifest {
 }
 
 fn inventory(root: &Path) -> Result<BTreeMap<String, (u64, String)>> {
+    check_files(root, None)
+}
+fn check_files(root: &Path, identity: Option<[u8; 16]>) -> Result<BTreeMap<String, (u64, String)>> {
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(root)? {
         let item = entry?;
@@ -27,6 +30,21 @@ fn inventory(root: &Path) -> Result<BTreeMap<String, (u64, String)>> {
             continue;
         }
         ensure!(item.file_type()?.is_file(), "BAD_BACKUP_FILE");
+        if let Some(id) = identity
+            && let Some(key) = name.strip_suffix(".receipt")
+        {
+            let b = read(&item.path())?;
+            ensure!(
+                key.len() == 32
+                    && key.bytes().all(|c| c.is_ascii_hexdigit())
+                    && b.len() >= 20
+                    && b[..16] == id
+                    && hash(&b[16..b.len() - 4]).to_le_bytes() == b[b.len() - 4..],
+                "BAD_RECEIPT"
+            );
+            files.insert(name, (b.len() as u64, format!("{:x}", Sha256::digest(&b))));
+            continue;
+        }
         let mut f = File::open(item.path())?;
         let mut h = Sha256::new();
         let n = std::io::copy(&mut f, &mut h)?;
@@ -69,19 +87,35 @@ fn transfer(root: &Path, dest: &Path, m: &Manifest, backup: bool) -> Result<()> 
         output.sync_all()?;
         cut("copy");
     }
-    ensure!(m.files == inventory(temp.path())?, "BACKUP_MISMATCH");
+    ensure!(
+        m.files == check_files(temp.path(), Some(m.database))?,
+        "BACKUP_MISMATCH"
+    );
     ensure!(m.files["wal"].0 == 0, "BACKUP_WAL_NOT_EMPTY");
     {
-        let (db, _) = Store::open(temp.path(), Role::Reader)?;
+        let (mut db, _) = Store::open_mode(temp.path(), Role::Reader, true)?;
+        let mut last = None;
+        for no in 0..db.total_pages {
+            let mut rows = db.page(no)?;
+            if let Some((k, _)) = rows.first_key_value() {
+                ensure!(
+                    last.as_ref().is_none_or(|v: &String| v < k),
+                    "BAD_KEY_ORDER"
+                );
+                last = rows.pop_last().map(|r| r.0);
+            }
+        }
         ensure!(
             !db.degraded && db.id == m.database && db.generation == m.generation,
             "BACKUP_MISMATCH"
         );
-        db.receipts(|_, _| Ok(()))?;
     }
     if backup {
         write_sync(&temp.path().join(MANIFEST), &serde_json::to_vec_pretty(m)?)?;
-        validate(temp.path())?;
+        ensure!(
+            serde_json::from_slice::<Manifest>(&read(&temp.path().join(MANIFEST))?)? == *m,
+            "BAD_MANIFEST"
+        );
     }
     sync_dir(temp.path())?;
     cut("validated");

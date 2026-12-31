@@ -1,5 +1,15 @@
 # 版本记录
 
+## v0.2.0 · 本地会话、分页和数据运维
+
+- 提供可复用的本地会话、进程内共享快照、自动计划选择和执行统计。大版本逐行筛选，新回执使用末行键续页。
+- 观测 CSV 分批验证并归并排序。新增可选空间聚簇和块长，默认沿用时间布局与 256 行摘要。
+- 提交复用部分已校验页，已提交日志分段重放，备份副本按页验证。支持回执清理预览和显式保留。
+- 完整 CSV 和 GeoJSON 导出要求提供行数上限。页级 CSV 的附加统计写入标准错误。补充区域缺口、栅格边界、分页与恢复测试。
+- 升级前使用旧程序创建独立备份，旧程序不应直接读写新版本工作库。详见[会话与升级指南](docs/SESSION.md)。
+- Windows x64 新增当前用户 MSI 构建和安装、修复、卸载检查。See [Windows installation](docs/WINDOWS.md) for the unsigned MSI and ZIP.
+- Local CLI and library updates include streaming queries, bounded exports and receipt management. See the [session guide](docs/SESSION.md) for compatibility limits.
+
 ## v0.1.3 · 数据完整性、版本管理与故障恢复
 
 - 新备份增加库标识、代次、文件大小和 SHA-256 清单。恢复到新目录前校验副本。已知旧备份需显式使用 restore DEST --legacy，返回 verified=false。

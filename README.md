@@ -4,17 +4,26 @@ EonLociDB 是面向智能体与地理应用的时空数据库。单机 CLI 支�
 
 EonLociDB is a spatiotemporal database for AI agents and geospatial applications. The local CLI imports observations, filters by place and time, verifies results and restores backups.
 
-**v0.1.3 单机 CLI 源码 · Local CLI source**
-[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English](https://guotao0628.github.io/EonLociDB-website/en/) · [Windows x64](https://guotao0628.github.io/EonLociDB-website/downloads/) · [更新记录 / Changes](CHANGELOG.md) · [Apache-2.0](LICENSE) · [官网源码 / Website](https://github.com/guotao0628/EonLociDB-website)
+**v0.2.0 单机 CLI 源码 · Local CLI source**
+[中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English](https://guotao0628.github.io/EonLociDB-website/en/) · [Windows x64](https://github.com/guotao0628/EonLociDB/releases/latest) · [更新记录 / Changes](CHANGELOG.md) · [Apache-2.0](LICENSE) · [官网源码 / Website](https://github.com/guotao0628/EonLociDB-website)
 
-限可信单用户环境和可重建数据。Windows x64 便携包未签名，Linux 仅验证了源码构建。请勿用于生产、多用户托管或唯一数据副本。
+限可信单用户环境和可重建数据。Windows x64 MSI 安装包和便携 ZIP 均未签名，Linux 仅验证了源码构建。请勿用于生产、多用户托管或唯一数据副本。
 
-Use reproducible data in a trusted single-user environment. The Windows x64 ZIP is unsigned. Linux is source-tested only. Keep original data separately. Production and multi-user hosting are unsupported.
+Use reproducible data in a trusted single-user environment. The Windows x64 MSI and ZIP are unsigned. Linux is source-tested only. Keep original data separately. Production and multi-user hosting are unsupported.
 
 **软件优先 · 官网冻结在 v0.4.5**
 当前集中开发 EonLociDB 数据库。下一正式版公开并通过核验后，再集中更新中英文官网及两份 README。详见[软件优先与官网维护规约](docs/RELEASE_POLICY.md)。
 
 **Database development takes priority.** Website v0.4.5 is frozen until the next stable database release is published and verified. See the [release policy](docs/RELEASE_POLICY.md).
+
+## v0.2.0 本地会话与查询 · Local sessions and queries
+
+[Windows MSI 与便携包 / Installation](docs/WINDOWS.md) · [会话、导出与升级指南 / Session guide](docs/SESSION.md) · [版本记录 / Changelog](CHANGELOG.md)
+
+- 大版本按页过滤并保留当前页所需的有序候选。新增 `query QUERY --plan auto`、键集续页与查询统计。观测 CSV 支持分批验证和临时排序段归并。
+- 使用 `export QUERY FILE.csv MAX_ROWS` 或 `export QUERY FILE.geojson MAX_ROWS` 导出完整结果。使用 `receipts`、`retain ID` 和 `prune DAYS` 查看回执、保留重要记录和预览清理范围。
+- 本地会话库提供同一进程内的只读快照。跨进程访问仍受独占锁限制。旧版升级前保留原始输入和备份。
+- Large paged queries retain bounded ordered results. Use automatic block selection, keyset pagination and explicit export limits. Receipt cleanup requires an explicit apply step. In-process snapshots require writer refresh. Keep pre-upgrade backups.
 
 ## v0.1.3 可靠性更新 · Reliability
 
@@ -32,7 +41,9 @@ Backups now include a SHA-256 inventory. Restore publishes a fresh directory aft
 
 ## Windows x64 · 已发布的 v0.1.2 便携包 / Previous v0.1.2 package
 
-以下下载和官网资料对应 v0.1.2。v0.1.3 请按下文构建。These links cover v0.1.2. Build v0.1.3 from source below.
+[GitHub Releases](https://github.com/guotao0628/EonLociDB/releases) 仅发布通过验收的正式版包。alpha、beta、rc 均限内部验证。请按版本核对安装包和校验文件。以下历史下载和官网资料对应 v0.1.2。
+
+Only verified stable packages are published on GitHub Releases. Preview builds stay internal. Match the checksums to your version. The older links below and the website cover v0.1.2.
 
 [下载 ZIP / Download](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/EonLociDB-v0.1.2-windows-x86_64.zip) · [SHA256SUMS.txt](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/SHA256SUMS.txt)
 
@@ -80,7 +91,7 @@ flowchart LR
 ```sh
 git clone https://github.com/guotao0628/EonLociDB.git
 cd EonLociDB
-git checkout --detach v0.1.3
+git checkout --detach v0.2.0
 cargo fetch --locked
 cargo test --workspace --locked --offline
 cargo run --locked --offline -p eonloci-cli -- example
@@ -122,8 +133,8 @@ $result.rows
 
 - 单输入文件上限 64 MiB，事务页集上限 256 MiB。写入时预留额外内存。Single input file limit 64 MiB, transaction page set limit 256 MiB. Allow additional memory for writes.
 - --role 默认为 admin。调用者可自选角色，请用操作系统权限隔离数据库目录。Local roles are caller-selected, with admin as default. They provide no authentication. Restrict directory access through the OS.
-- 普通 JSON 查询生成回执，分页游标有效 15 分钟。只读模式不写回执，CSV 仅导出当前页。Standard JSON queries issue receipts. Cursors expire after 15 minutes. Read-only queries create no receipts. CSV exports only the current page.
-- 升级前停写，用旧版 backup 备份，旧备份用新版 restore DEST --legacy 到新目录。运行 doctor、catalog 和 verify 后再切换。增量日志须使用 v0.1.2 或兼容版本恢复。回退时用旧程序把原备份恢复至另一空目录。Stop writes and back up with the old CLI. Use restore DEST --legacy for a known older image and check doctor, catalog and verify. Replay incremental logs with v0.1.2 or a compatible version. For rollback, restore the original backup separately with the old CLI.
+- 普通 JSON 查询生成回执，分页游标有效 15 分钟。只读模式不写回执，--csv 仅导出当前页，完整导出使用 export。Standard JSON queries issue receipts. Cursors expire after 15 minutes. Read-only queries create no receipts. --csv writes one page. Use export for all rows.
+- 升级前停写并备份。带清单的 v0.1.3 镜像使用 restore DEST，已确认的更早无清单镜像才使用 --legacy。回退使用原程序与升级前的独立备份。Stop writes, back up and restore to a fresh target. Use --legacy only for known older images without a manifest. Roll back with the original program and backup.
 - 校验异常时停止写入并保留原目录。On integrity errors, stop writes and preserve the original directory.
 
 ## 开发路线图 · Roadmap

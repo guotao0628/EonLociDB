@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 pub mod index;
+mod stream;
 use index::Indexes;
+pub use stream::{Key, WindowScan, row_key};
 pub fn polygon(s: &Shape) -> Result<MultiPolygon> {
     ensure!(!s.is_empty(), "EMPTY_AREA");
     let mut parts = vec![];
@@ -79,133 +81,37 @@ pub fn run(
     plan: Plan,
     cancel: &AtomicBool,
 ) -> Result<(Page, Stats)> {
+    run_after(src, q, offset, None, plan, cancel)
+}
+pub fn run_after(
+    src: &impl Source,
+    q: &QueryV1,
+    offset: usize,
+    after: Option<&Key>,
+    plan: Plan,
+    cancel: &AtomicBool,
+) -> Result<(Page, Stats)> {
     let start = std::time::Instant::now();
-    let threshold = q.validate()?;
     let data = src.snapshot();
-    ensure!(
-        q.dataset_id == data.manifest.dataset_id
-            && q.version_id
-                .as_ref()
-                .is_none_or(|id| id == &data.manifest.version_id),
-        "VERSION_GONE"
-    );
-    let mut regions = vec![];
-    if let Some(id) = &q.area.region_id {
-        for r in &data.regions {
-            if r.region_id == *id {
-                regions.push((r, polygon(&r.geometry)?));
-            }
-        }
-        ensure!(!regions.is_empty(), "UNKNOWN_REGION")
-    }
+    let mut scan = WindowScan::new(data, q, offset, after)?;
     let n = data.observations.len();
     let plan = if src.indexes().is_none_or(|i| !i.valid_for(data)) {
         Plan::Scan
     } else {
         plan
     };
-    let candidates = match (plan, src.indexes()) {
+    let ids = match (plan, src.indexes()) {
         (Plan::Scan, _) | (_, None) => None,
         (_, Some(ix)) => Some(ix.candidates(q, plan)),
     };
-    let access_us = start.elapsed().as_micros();
-    let mut missing = 0;
-    let mut matches = vec![];
-    let mut warnings = BTreeSet::new();
-    let candidate_count = candidates.as_ref().map_or(n, Vec::len);
-    let mut matched = 0;
-    let needed = offset.saturating_add(q.limit);
-    for start in (0..candidate_count).step_by(256) {
-        ensure!(!cancel.load(Ordering::Relaxed), "CANCELLED");
-        for pos in start..(start + 256).min(candidate_count) {
-            let i = candidates.as_ref().map_or(pos, |ids| ids[pos]);
-            let r = &data.observations[i];
-            let t = r.observed_at;
-            if t < q.time.from || t + std::time::Duration::from_secs(3600) > q.time.until {
-                continue;
-            }
-            let mut revision = None;
-            if let Some(b) = q.area.bbox {
-                if !contains(b, r.point) {
-                    continue;
-                }
-            } else {
-                let Some((reg, shape)) = regions
-                    .iter()
-                    .find(|(g, _)| g.valid_from <= t && g.valid_until.is_none_or(|end| t < end))
-                else {
-                    warnings.insert("REGION_GAP".to_string());
-                    continue;
-                };
-                if !shape.intersects(&geo::Point::new(r.point[0], r.point[1])) {
-                    continue;
-                }
-                revision = Some(reg.revision.clone());
-            }
-            match r.rain_milli {
-                None => missing += 1,
-                Some(mm) if mm > threshold => {
-                    matched += 1;
-                    matches.push((r, mm, revision));
-                }
-                _ => {}
-            }
+    let access = start.elapsed().as_micros();
+    for pos in 0..ids.as_ref().map_or(n, Vec::len) {
+        if pos % 256 == 0 {
+            ensure!(!cancel.load(Ordering::Relaxed), "CANCELLED");
         }
-        if matches.len() > needed.saturating_mul(2).max(512) {
-            matches.select_nth_unstable_by_key(needed, |(r, _, _)| {
-                (r.observed_at, &r.station_id, &r.observation_id)
-            });
-            matches.truncate(needed);
-        }
+        scan.push(&data.observations[ids.as_ref().map_or(pos, |v| v[pos])]);
     }
-    let predicate_us = start.elapsed().as_micros() - access_us;
-    if matches.len() > needed {
-        matches.select_nth_unstable_by_key(needed, |(r, _, _)| {
-            (r.observed_at, &r.station_id, &r.observation_id)
-        });
-        matches.truncate(needed);
-    }
-    matches.sort_unstable_by_key(|(r, _, _)| (r.observed_at, &r.station_id, &r.observation_id));
-    ensure!(offset <= matched, "INVALID_CURSOR");
-    let rows = matches
-        .into_iter()
-        .skip(offset)
-        .take(q.limit)
-        .map(|(r, v, rev)| Row {
-            station_id: r.station_id.clone(),
-            observation_id: r.observation_id.clone(),
-            observed_at: r.observed_at,
-            period_end: r.observed_at + std::time::Duration::from_secs(3600),
-            rain_mm: v as f64 / 1000.,
-            source_id: r.source_id.clone(),
-            source_row: r.source_row,
-            point: r.point,
-            region_revision: rev,
-        })
-        .collect();
-    Ok((
-        Page {
-            schema: "eonloci.result.v1".into(),
-            dataset_id: q.dataset_id.clone(),
-            version_id: data.manifest.version_id.clone(),
-            rows,
-            units: "mm".into(),
-            missing_in_scope: missing,
-            truncated: offset + q.limit < matched,
-            warnings: warnings.into_iter().collect(),
-            mode: "exact".into(),
-        },
-        Stats {
-            plan,
-            input: n,
-            candidates: candidate_count,
-            matched,
-            access_us,
-            predicate_us,
-            order_us: start.elapsed().as_micros() - access_us - predicate_us,
-            micros: start.elapsed().as_micros(),
-        },
-    ))
+    scan.finish(n, plan, access)
 }
 pub const SELECT: &str = "SELECT * FROM observations WHERE dataset_id = $1 AND version_id = $2 AND bbox($3) AND observed_at >= $4 AND period_end <= $5 AND rain_mm > $6 ORDER BY observed_at, station_id, observation_id LIMIT $7";
 /// Parse the P0 SELECT grammar. All seven placeholders are mandatory and typed.

@@ -84,11 +84,18 @@ impl Store {
         }
         let source = self.root.join(format!("data{}", self.generation % 2));
         let mut input = BufReader::with_capacity(32 * PAGE, File::open(source)?);
+        // Reuse a bounded suffix during checkpoint. No change to format-1 pages.
+        let cached = pages.min(512);
+        let mut tail = Vec::with_capacity(cached * PAGE);
+        self.commit_source_bytes = ((pages * 2 - cached) * PAGE) as u64;
         let mut sum = crc32fast::Hasher::new();
         let mut dirty = header(self.id, next, self.total_pages).to_vec();
         let mut page = [0; PAGE];
         for i in 0..pages {
             refresh(&mut input, self.id, next, i, &mut page)?;
+            if i >= pages - cached {
+                tail.extend_from_slice(&page);
+            }
             if i < end {
                 let new = &encoded[i * PAGE..(i + 1) * PAGE];
                 if new != page {
@@ -117,7 +124,12 @@ impl Store {
         let mut verify = crc32fast::Hasher::new();
         input.rewind()?;
         self.write_pages(&target, pages, |i, p| {
-            refresh(&mut input, id, next, i, p)?;
+            if i >= pages - cached {
+                let start = (i - (pages - cached)) * PAGE;
+                p.copy_from_slice(&tail[start..start + PAGE]);
+            } else {
+                refresh(&mut input, id, next, i, p)?;
+            }
             if i < end {
                 p.copy_from_slice(&encoded[i * PAGE..(i + 1) * PAGE]);
             }

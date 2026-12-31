@@ -12,4 +12,6 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 csv.workspace = true
+sha2.workspace = true
+tempfile = "3"
 tiff.workspace = true
