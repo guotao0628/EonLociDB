@@ -4,6 +4,12 @@
 
 Search existing issues. Include versions, platform, a minimal reproduction and expected and actual behavior. Share synthetic data only. Use the [private reporting process](SECURITY.md) for security concerns.
 
+## 单机与集群开发规约 · Deployment modes
+
+遵守[分布式架构规约](ARCHITECTURE.md#分布式架构规约)。修改存储、目录、事务、查询、传输或 SDK 时，在变更说明中列出单机行为、分片与故障影响、兼容边界和对应测试。涉及持久格式时附迁移及恢复验证。尚无集群实现时记录待验证项，保留本地回归测试。
+
+Distributed deployment is a required long-term goal. Keep standalone operation independent of external services. Document compatibility, failure behavior and test evidence for affected interfaces. Track pending cluster tests separately.
+
 ## 前端开发规约 · Frontend policy
 
 [EonLoci Studio](docs/STUDIO.md) 桌面端使用 Rust + GPUI，地图引擎为 EonLoci Maps。桌面变更需运行格式、静态检查、交互测试和构建。Web 界面及中间件 Web 控制台使用严格模式 TypeScript，提交前完成类型检查、测试和构建。在 PR 中记录实际命令与结果。仅修改数据库时无需安装桌面或 Web 工具链。
