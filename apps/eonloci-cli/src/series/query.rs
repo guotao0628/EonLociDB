@@ -160,7 +160,7 @@ pub(super) fn execute(
             }
         }
     }
-    let bins=groups.into_iter().map(|((t,z),v)|json!({"start":t,"zone":z,"count":v.n,"missing":v.missing,"min":v.min,"max":v.max,"sum":(v.n>0).then_some(v.sum),"mean":(v.n>0).then(||v.sum/v.n as f64)})).collect::<Vec<_>>();
+    let bins=groups.into_iter().map(|((t,z),v)|json!({"start":t,"zone":z,"count":v.n,"missing":v.missing,"min":v.min,"max":v.max,"sum":(v.n>0).then_some(v.sum),"mean":if v.n==0 {None} else {Some(v.sum/v.n as f64)}})).collect::<Vec<_>>();
     let mut value = json!({"version":h.version,"model":"metric-lexicon-v1","approximate":false,"query":q,"source_digest":format!("{:x}",evidence.finalize()),"unit":q.metric.unit(),"matched":matches,"groups":bins});
     value["digest"] = json!(hash(&serde_json::to_vec(&value)?));
     Ok(value)
