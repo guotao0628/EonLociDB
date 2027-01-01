@@ -1,5 +1,29 @@
 # 版本记录
 
+## v0.3.4 · 本地 SDK / Local SDK
+
+- 首次独立交付 EonLoci Studio v0.1.3。数据库 SDK 位于 sdk，桌面端单独构建。v0.3.1 至 v0.3.3 为未单独发行的开发迭代，本版包含其功能。从 v0.3.0 升级前，请保留旧版备份。
+- 目录新增 columns 与 observed_range。排序回执记录排序字段和方向，同值时按观测编号等稳定键排序。此前无排序信息的回执沿用原查询路径。数据页格式不变。
+- Studio v0.1.3 增加连接分组与搜索、可展开对象树、表格列操作和矩形选区、独立 SQL 标签、语法高亮、前缀补全及查询文件保存与载入。
+- The desktop workspace now supports local profiles, schema inspection, grid selection and query tabs. Use v0.3.4 to replay or export sorted receipts. Interactive sorting is limited to 10,000 matching rows.
+
+## v0.3.3 · 开发中 / Unreleased
+
+- 新增 export-receipt。按原回执固定的数据版本、筛选条件和列导出全部匹配行。支持行数上限、拒绝覆盖与 SHA-256 校验。磁盘格式不变。
+- Studio v0.1.2 增加本地连接测试、占用提示、全部 JSONL 导出和取消按钮，保留当前页 JSON 导出。
+- CLI and Studio share a bounded full-result JSONL export. Studio supports cooperative cancellation. No database migration is needed.
+
+## v0.3.2 · 开发中 / Unreleased
+
+- CLI 新增 sql-file，和 Studio v0.1.1 共用参数化 SELECT、选列、分页与回执核验。没有磁盘格式变更。
+- Studio adds a restricted SQL editor and verified current-page JSON export. This development build is unpublished.
+
+## v0.3.1 · 开发中 / Unreleased · 本地目录与共享访问接口 / Local directory API
+
+- 新增 directory，返回可见的已发布观测数据集、版本和目录代次。原 catalog 继续返回数组。CLI 与 Studio 使用同一会话库。磁盘格式不变。
+- Studio v0.1.0 开发版支持按回执翻页、重算历史页、备份和当前页地图预览。CLI 完整地图导出仍拒绝截断结果。
+- The local directory API exposes published observation versions and generation. Series remain available through series info.
+
 ## v0.3.0 · 多指标时空序列 / Local time series
 
 - 新增独立的多指标查询接口、分段读写、分桶统计、区域关联和分块栅格分析。保留原降雨查询契约。

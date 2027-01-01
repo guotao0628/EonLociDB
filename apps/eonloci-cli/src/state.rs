@@ -14,6 +14,8 @@ pub fn now() -> Result<u64> {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Receipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<crate::local::Order>,
     #[serde(default)]
     pub fields: Vec<String>,
     pub query: QueryV1,
@@ -338,6 +340,23 @@ impl Db {
         let rows = count.unwrap_or(s.observations.len());
         Ok((s, rows))
     }
+    pub(crate) fn observation_range(&mut self, v: &str) -> Result<Option<(Time, Time)>> {
+        let (s, n) = self.metadata(v, true)?;
+        if n == 0 {
+            return Ok(None);
+        }
+        if !s.observations.is_empty() {
+            let z = Zone::summarize(s.observations.iter());
+            return Ok(Some((z.0, z.1)));
+        }
+        let key = format!("zones/{v}");
+        self.fetch(&key)?;
+        let zones: Vec<Zone> = serde_json::from_slice(&blob(&self.records, &key)?)?;
+        Ok(Some((
+            zones.iter().map(|z| z.0).min().context("BAD_ZONES")?,
+            zones.iter().map(|z| z.1).max().context("BAD_ZONES")?,
+        )))
+    }
     pub fn index(&self, s: &Snapshot) -> Option<Indexes> {
         let bytes = blob(&self.records, &format!("index/{}", s.manifest.version_id)).ok()?;
         if bytes.len() < 64 || bytes[..64] != *digest(&bytes[64..]).as_bytes() {
@@ -549,6 +568,7 @@ mod tests {
         db.dir.receipts.insert(
             "id".into(),
             Receipt {
+                order: None,
                 query: q,
                 offset: 0,
                 after: None,

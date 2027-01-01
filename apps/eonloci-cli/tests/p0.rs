@@ -8,6 +8,8 @@ use std::{
     process::Command,
 };
 use tempfile::TempDir;
+#[path = "p0/local.rs"]
+mod local;
 #[path = "p0/series.rs"]
 mod series;
 const V: &str = "00000000-0000-4000-8000-000000000002";

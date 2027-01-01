@@ -10,11 +10,22 @@ pub fn geojson(page: &Page) -> Value {
 pub fn render(s: &Snapshot, page: &Page, q: &QueryV1) -> Result<Vec<u8>> {
     let raster = s.raster.as_ref().context("MISSING_ASSET")?;
     ensure!(raster.spec.time == q.time, "MISSING_FRAME");
+    ensure!(!page.truncated, "INCOMPLETE_MAP");
+    render_page(s, page, q)
+}
+
+/// Draw only the supplied page. Use a vector preview when the raster time does not match.
+pub fn render_page(s: &Snapshot, page: &Page, q: &QueryV1) -> Result<Vec<u8>> {
     ensure!(
-        !page.truncated && page.version_id == s.manifest.version_id,
+        page.version_id == s.manifest.version_id && page.dataset_id == s.manifest.dataset_id,
         "INCOMPLETE_MAP"
     );
-    let [w, south, e, n] = q.area.bbox.unwrap_or(raster.bbox);
+    let raster = s.raster.as_ref().filter(|r| r.spec.time == q.time);
+    let [w, south, e, n] = q
+        .area
+        .bbox
+        .or_else(|| s.raster.as_ref().map(|r| r.bbox))
+        .unwrap_or([-180., -90., 180., 90.]);
     let (dx, dy) = (e - w, n - south);
     let world = |x: usize, y: usize| {
         [
@@ -24,7 +35,9 @@ pub fn render(s: &Snapshot, page: &Page, q: &QueryV1) -> Result<Vec<u8>> {
     };
     let mut img = vec![0; N * N * 4];
     for (i, c) in img.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        if let Ok(Some(v)) = raster.sample(world(i % N, i / N)) {
+        if let Some(raster) = raster
+            && let Ok(Some(v)) = raster.sample(world(i % N, i / N))
+        {
             c.copy_from_slice(&match v {
                 0 => [227, 244, 243, 255],
                 1..=30 => [130, 206, 203, 255],

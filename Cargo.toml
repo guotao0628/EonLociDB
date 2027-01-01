@@ -1,10 +1,10 @@
 [workspace]
-members = ["crates/eonloci-domain","crates/eonloci-engine","crates/eonloci-core","middleware/connect","middleware/catalog","middleware/maps","apps/eonloci-cli"]
+members = ["sdk","crates/eonloci-domain","crates/eonloci-engine","crates/eonloci-core","middleware/connect","middleware/catalog","middleware/maps","apps/eonloci-cli"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.3.0"
+version = "0.3.4"
 license = "Apache-2.0"
 publish = false
 

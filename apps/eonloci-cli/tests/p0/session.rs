@@ -100,6 +100,51 @@ fn keyset_depth_and_full_export() {
         r["digest"],
         call(db, &["verify", r["receipt_id"].as_str().unwrap()])["digest"]
     );
+    {
+        let mut handle = eonloci_session::Db::local(db, false).unwrap();
+        let meta = handle.directory().unwrap();
+        assert!(meta["observed_range"][V].is_array());
+        let first = handle
+            .sorted(
+                r["receipt_id"].as_str().unwrap(),
+                eonloci_session::local::Order {
+                    field: "observed_at".into(),
+                    descending: true,
+                },
+            )
+            .unwrap();
+        let next = handle.mapped_next(&first.receipt).unwrap();
+        let mut expected = rows.clone();
+        expected.sort_by(|a, b| {
+            b["observed_at"]
+                .as_str()
+                .cmp(&a["observed_at"].as_str())
+                .then_with(|| {
+                    a["observation_id"]
+                        .as_str()
+                        .cmp(&b["observation_id"].as_str())
+                })
+        });
+        assert_eq!(first.result["rows"], json!(expected[..10]));
+        assert_eq!(next.result["rows"], json!(expected[10..20]));
+    }
+    let jsonl = out.path().join("full.jsonl");
+    let report = call(
+        db,
+        &[
+            "export-receipt",
+            r["receipt_id"].as_str().unwrap(),
+            jsonl.to_str().unwrap(),
+            "1005",
+        ],
+    );
+    assert_eq!(report["emitted"], 1005);
+    let actual: Vec<Value> = fs::read_to_string(jsonl)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(actual, rows);
     let geo = out.path().join("all.geojson");
     let dst = geo.to_str().unwrap();
     err(db, &["export", q, dst, "1004"], "EXPORT_LIMIT");
@@ -358,4 +403,22 @@ fn recovery_can_restart_mid_replay() {
     }
     assert_eq!(call(db, &["query", Q])["stats"]["matched"], 1500);
     call(db, &["doctor", "--deep"]);
+}
+
+#[test]
+fn interactive_sort_limit_preserves_original_query() {
+    let (tmp, _) = prepared(10001, "128", "spatial", "97");
+    let mut db = Db::local(tmp.path(), false).unwrap();
+    let first = db.mapped(&fs::read(root().join(Q)).unwrap()).unwrap();
+    let Err(err) = db.sorted(
+        &first.receipt,
+        eonloci_session::local::Order {
+            field: "rain_mm".into(),
+            descending: true,
+        },
+    ) else {
+        panic!("unbounded sort")
+    };
+    assert!(err.to_string().contains("SORT_LIMIT"));
+    assert_eq!(db.check_result(&first.receipt).unwrap(), first.digest);
 }

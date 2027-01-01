@@ -19,7 +19,7 @@ jobs:
         run: |
           ./scripts/check.ps1 -Full
           $maps = ./scripts/check.ps1 -PlanOnly -Changed middleware/maps/src/lib.rs
-          if (($maps -join ',') -ne 'eonloci-cli,eonloci-maps') { throw 'reverse dependencies' }
+          if (($maps -join ',') -ne 'eonloci-cli,eonloci-maps,eonloci-sdk') { throw 'reverse dependencies' }
           if ((./scripts/check.ps1 -PlanOnly -Changed crates/eonloci-domain/src/model.rs).Count -ne (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Count) { throw 'shared contract' }
       - run: cargo test --release --locked --offline --workspace
       - shell: pwsh

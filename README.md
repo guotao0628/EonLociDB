@@ -1,19 +1,29 @@
-# EonLociDB · 时空数据库 / Spatiotemporal database
+# EonLociDB · 面向时空智能体的数据库 / A database for spatiotemporal agents
 
-EonLociDB 是面向智能体与地理应用的时空数据库。单机 CLI 支持导入观测、按时空范围查询、核验结果来源和恢复备份。
+EonLociDB 是面向时空智能体的数据库。单机 CLI 支持导入观测、按时空范围查询、核验结果来源和恢复备份。
 
-EonLociDB is a spatiotemporal database for AI agents and geospatial applications. The local CLI imports observations, filters by place and time, verifies results and restores backups.
+EonLociDB is a database for spatiotemporal agents. The local CLI imports observations, filters by place and time, verifies results and restores backups.
 
-**v0.3.0 单机 CLI 源码 · Local CLI source**
+**v0.3.4 单机 CLI 源码 · Local CLI source**
 [中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English](https://guotao0628.github.io/EonLociDB-website/en/) · [Windows x64](https://github.com/guotao0628/EonLociDB/releases/latest) · [更新记录 / Changes](CHANGELOG.md) · [Apache-2.0](LICENSE) · [官网源码 / Website](https://github.com/guotao0628/EonLociDB-website)
 
 限可信单用户环境和可重建数据。Windows x64 MSI 安装包和便携 ZIP 均未签名，Linux 仅验证了源码构建。请勿用于生产、多用户托管或唯一数据副本。
 
 Use reproducible data in a trusted single-user environment. The Windows x64 MSI and ZIP are unsigned. Linux is source-tested only. Keep original data separately. Production and multi-user hosting are unsupported.
 
-## v0.3.0 多指标查询 · Time series
+## v0.3.4 目录与跨页排序 · Catalog and sorting
 
-[Windows MSI](https://github.com/guotao0628/EonLociDB/releases/download/v0.3.0/EonLociDB-v0.3.0-windows-x86_64.msi) · [ZIP](https://github.com/guotao0628/EonLociDB/releases/download/v0.3.0/EonLociDB-v0.3.0-windows-x86_64.zip) · [SHA-256](https://github.com/guotao0628/EonLociDB/releases/download/v0.3.0/EonLociDB-v0.3.0-windows-x86_64-SHA256SUMS.txt) · [发行规约 / Release policy](docs/RELEASE_POLICY.md)
+[ZIP](https://github.com/guotao0628/EonLociDB/releases/download/v0.3.4/EonLociDB-v0.3.4-windows-x86_64.zip) · [MSI](https://github.com/guotao0628/EonLociDB/releases/download/v0.3.4/EonLociDB-v0.3.4-windows-x86_64.msi) · [Windows x64 · MSI / ZIP / SHA-256](https://github.com/guotao0628/EonLociDB/releases/tag/v0.3.4) · [发行规约 / Release policy](docs/RELEASE_POLICY.md)
+
+本版的 directory 返回字段类型、单位和每个已发布观测版本的时间范围。Studio 按列名对全部匹配行排序，上限为 10,000 行。翻页、复算和完整导出共用该排序。默认查询仍采用原有翻页方式。
+
+The directory command exposes observation columns, units and per-version time ranges. Interactive sorting applies across pages for up to 10,000 matches. Use the matching CLI build to replay sorted receipts.
+
+在源码根目录导入并发布 rain 样例后，用 `eonloci-cli --db <目录> sql-file fixtures/studio-select.json` 分页读取站点和降雨量。Studio 的 SQL 编辑器预置同一查询。使用「导出全部 JSONL」可从任意页导出所有匹配行。CLI 使用 `export-receipt RECEIPT FILE.jsonl MAX_ROWS`。超过上限会停止，已有文件不会被覆盖。详见[查询与联合测试](docs/STUDIO.md)。
+
+After publishing the rain fixture, run the sample with `sql-file fixtures/studio-select.json` or the built-in Studio SQL editor. Both paths support column selection, receipt replay and cursor pagination. Export the current page as JSON or all matching rows as JSON Lines. The full export replays the receipt, keeps the original columns and version, and returns a SHA-256 digest.
+
+使用 `eonloci-cli --db <目录> directory` 获取已发布观测数据集、版本和目录代次。
 
 在同一单机库中管理温度、流量和降雨，按矩形区域和时间桶统计。新增分段写入、分块栅格比较、只读授权会话和增量快照。智能体接口支持受控中英文指标词，时间与范围由参数指定。升级前使用旧版本备份，恢复到独立目录后核验。
 
@@ -52,14 +62,28 @@ Backups now include a SHA-256 inventory. Restore publishes a fresh directory aft
 
 在可信单机上使用固定版本查询和回执。当前应用集成通过 CLI 完成，独立 SDK 和 MCP 服务仍在规划中。Use pinned queries and receipts on a trusted machine. Integrations use the CLI. Standalone SDKs and MCP remain planned.
 
-## Windows x64 · v0.3.0
+## EonLoci Studio v0.1.3 · Windows x64
+
+[EonLoci Studio 源码 / Source](https://github.com/guotao0628/EonLoci-Studio) · [下载 / Downloads](https://github.com/guotao0628/EonLoci-Studio/releases/tag/v0.1.3) · [跨仓库开发 / SDK](docs/STUDIO.md)
+
+**本地工作台 / Local workspace** · [操作与验收指南 / Guide](docs/STUDIO.md)
+
+- 按组保存、查找和管理本地连接。在对象树中展开数据集查看版本、字段和时间范围。
+- 新建 SQL 标签独立运行查询，使用 Ctrl+Space 补全，保存或载入查询文件。点击列名排序，Shift 扩选后复制。本页筛选不改变回执。
+- Group and search saved profiles, inspect dataset metadata and run independent SQL tabs. Use Ctrl+Space for completion. Click a header to sort or Shift-click to extend a selection. Page filters affect the table only.
+
+桌面端内置 v0.3.4 引擎。已有库可通过「选择目录 → 测试连接 → 连接」打开，仅支持本地模式。选择新建库 → 导入样例 → 查询样例 → 核验回执。表格和 EonLoci Maps 预览对应 B、C 两站。先关闭连接再用 CLI 打开同一目录。
+
+Studio embeds engine v0.3.4. For an existing local database, choose Browse → Test connection → Connect. Choose Create → Import demo → Run demo → Verify. Expect stations B and C. Close the database before using the CLI on the same folder. The new CLI directory command lists authorized datasets and the catalog generation.
+
+## Windows x64 · v0.3.4
 
 GitHub 仅发布正式版安装包。Only stable packages are published.
 
 在 PowerShell 7 中核对摘要，匹配后解压，在解压目录运行自检。Compare the SHA-256 digest in PowerShell 7. Extract only after it matches, then run the self-test inside the extracted directory.
 
 ~~~powershell
-Get-FileHash EonLociDB-v0.3.0-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash EonLociDB-v0.3.4-windows-x86_64.zip -Algorithm SHA256
 ~~~
 
 ~~~powershell
@@ -100,7 +124,6 @@ flowchart LR
 ```sh
 git clone https://github.com/guotao0628/EonLociDB.git
 cd EonLociDB
-git checkout --detach v0.3.0
 cargo fetch --locked
 cargo test --workspace --locked --offline
 cargo run --locked --offline -p eonloci-cli -- example
@@ -154,9 +177,9 @@ $result.rows
 | P1 | 规划中 / Planned | 并发事务、向量检索与 MCP / Concurrent transactions, vector retrieval and MCP |
 | P2 | 规划中 / Planned | 历史追溯与桌面核验 / Historical replay and desktop review |
 
-Connect、Catalog、Maps 已提供本地导入、目录与地图功能。Compute、Events、Cube、Exchange、Routing、Scene 仍在规划中。MCP、Studio 与网络服务尚未发布。
+Connect、Catalog、Maps 已提供本地导入、目录与地图功能。Compute、Events、Cube、Exchange、Routing、Scene 仍在规划中。MCP 与网络服务尚未发布。
 
-Connect, Catalog and Maps run locally. Compute, Events, Cube, Exchange, Routing and Scene are planned. MCP, Studio and network services have not shipped.
+Connect, Catalog and Maps run locally. Compute, Events, Cube, Exchange, Routing and Scene are planned. MCP and network services have not shipped.
 
 - [架构 / Architecture](ARCHITECTURE.md) · [技术路线 / Engine design](docs/TECHNICAL_ROADMAP.md) · [数据与接口 / Contracts](docs/DATA_AND_API.md)
 - [任务清单 / Backlog](docs/BACKLOG.md) · [验收计划 / Delivery](docs/DELIVERY.md)

@@ -1,10 +1,18 @@
 # EonLociDB 数据库功能规划
 
+## 单机内核下一步
+
+数据库与 [EonLoci Studio](docs/STUDIO.md) 并行开发、独立发版。数据库 v0.3.4 与 Studio v0.1.3 独立发布，已实现[本地工作台 P0](docs/STUDIO.md) 的连接配置、对象树、表格操作与独立查询标签。后续规划包含远程认证和交互地图。后续每次只交付一个可验收主题，按[连续发版规约](docs/RELEASE_POLICY.md)顺延，不预占远期版本号。
+
+1. P0 优先建设类型系统、事务目录、日志恢复、关系表、约束和统一 SQL 计划。
+2. P1 扩展空间类型及索引、遥感目录与窗口读取、高维向量与时空混合查询。
+3. P2 扩展多维数组、海洋遥感、服务端授权、连续恢复和智能体工具。生产及集群能力按独立验收结果决定。
+
 v0.3.0 新增[多指标序列、受控读取与增量恢复](docs/SERIES.md)。下文 P1、P2 为产品家族远期阶段，与单机版本的功能批次分开管理。
 
 [产品定位与 GeoAgent Studio 协作边界](docs/POSITIONING.md) · [中间件规划](docs/MIDDLEWARE_OPTIONS.md)
 
-EonLociDB 是面向智能体与地理应用的时空数据库。v0.3.0 源码包含单机 CLI、[本地会话与查询优化](docs/SESSION.md)。下文服务及应用里程碑仍为规划。下文描述验收目标，当前源码能力和限制以[操作手册](docs/P0_PREVIEW.md)为准。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
+EonLociDB 是面向时空智能体的数据库。v0.3.4 源码包含单机 CLI、[本地会话与查询优化](docs/SESSION.md)。下文服务及应用里程碑仍为规划。下文描述验收目标，当前源码能力和限制以[操作手册](docs/P0_PREVIEW.md)为准。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
 
 ## 目标与现状
 
@@ -64,7 +72,7 @@ EonLociDB 和九大中间件统一采用 [Apache-2.0](LICENSE) 长期开源维�
 ## P2 · 历史追溯与桌面核验
 
 1. 将区域版本扩展到地块沿革，保存异常事件、证据引用、观测时间和入库时间。区分原始观测与智能体推断。使用边界调整、迟到记录、地块拆分和合并样例验证历史查询。
-2. EonLoci Studio 前端统一采用 TypeScript（TS），联动地图、时间轴、结果表和证据详情。选中历史异常时显示当时边界，导出查询条件和数据版本后可由 CLI 复查。
+2. EonLoci Studio 采用 Rust + GPUI，联动 EonLoci Maps 地图、时间轴、结果表和证据详情。选中历史异常时显示当时边界，导出查询条件和数据版本后可由 CLI 复查。
 3. 根据实测负载评估轨迹、原生栅格块存储、连续数据接入和分区策略。暂缓分布式集群和托管云服务。
 
 ## 九大中间件与内核的阶段关系

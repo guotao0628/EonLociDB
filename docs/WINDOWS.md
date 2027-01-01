@@ -46,5 +46,5 @@ Use PowerShell 7.2+ in the repository root on Windows x64 with the project toolc
 cargo fetch --locked
 & { Push-Location; try { ./scripts/preview.ps1 } finally { Pop-Location } }
 ./scripts/msi.ps1 -WixBin "$env:WIX\bin"
-./scripts/msi-check.ps1 -Package ./target/EonLociDB-v0.3.0-windows-x86_64.msi
+./scripts/msi-check.ps1 -Package ./target/EonLociDB-v0.3.4-windows-x86_64.msi
 ~~~

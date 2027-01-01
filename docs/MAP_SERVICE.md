@@ -1,6 +1,10 @@
 # EonLoci Maps · 地图服务中间件规划
 
-本组件与数据库共用 [Apache-2.0](../LICENSE) 许可。暂定名称 EonLoci Maps，进程名 `eonloci-maps`。G0 已提供 CLI 本地原型，网络接口尚未实现，未通过 OGC 一致性测试。地图里程碑 G0–G2 与[数据库路线](../ROADMAP.md)分开验收。
+本组件与数据库共用 [Apache-2.0](../LICENSE) 许可。EonLoci Studio 的指定地图引擎为 EonLoci Maps，进程名 `eonloci-maps`。G0 已提供 CLI 本地原型，网络接口尚未实现，未通过 OGC 一致性测试。地图里程碑 G0–G2 与[数据库路线](../ROADMAP.md)分开验收。
+
+## 桌面集成
+
+[Studio](STUDIO.md) 使用 GPUI 管理窗口、输入与视图状态。EonLoci Maps 负责图层、坐标转换、渲染和拾取。首期通过本地接口使用已有地图输出能力，后续逐项验收交互功能。桌面地图无需先启动网络地图服务。
 
 ## 1. 产品边界
 

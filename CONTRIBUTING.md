@@ -6,11 +6,9 @@ Search existing issues. Include versions, platform, a minimal reproduction and e
 
 ## 前端开发规约 · Frontend policy
 
-EonLociDB 及配套中间件新增的 Web 界面、管理控制台和 EonLoci Studio 桌面界面统一使用 **TypeScript（TS）**。界面组件、状态管理、接口调用和前端测试使用 TypeScript，启用严格类型检查。框架和桌面容器按后续需求选定。数据库内核、CLI、后台服务及原生宿主保持各自的技术路线。
+[EonLoci Studio](docs/STUDIO.md) 桌面端使用 Rust + GPUI，地图引擎为 EonLoci Maps。桌面变更需运行格式、静态检查、交互测试和构建。Web 界面及中间件 Web 控制台使用严格模式 TypeScript，提交前完成类型检查、测试和构建。在 PR 中记录实际命令与结果。仅修改数据库时无需安装桌面或 Web 工具链。
 
-前端变更须在提交前通过类型检查、前端测试和构建，并在 PR 中附上实际命令与结果。无前端变更时沿用下方数据库检查。具体边界见[技术路线](docs/TECHNICAL_ROADMAP.md)。
-
-Use **TypeScript** with strict type checking for new web, admin and desktop interfaces across EonLociDB and its middleware. This covers UI components, state, client API calls and frontend tests. Document the type check, test and build results in the PR. Framework and desktop host choices remain open. Database, CLI and backend development retain their existing toolchains.
+Build EonLoci Studio in Rust with GPUI and use EonLoci Maps for map rendering. Run formatting, lint, interaction tests and a desktop build for desktop changes. Use strict TypeScript for web interfaces and web consoles. Record the relevant checks, tests and build results in the PR. Database-only work does not require desktop or web dependencies.
 
 ## 提交前 · Before opening a pull request
 
@@ -24,3 +22,9 @@ cargo run --locked -p eonloci-cli -- example
 ~~~
 
 遵守[行为准则](CODE_OF_CONDUCT.md)，保留许可和第三方声明。Follow the code of conduct and preserve applicable licenses and notices.
+
+## 独立客户端与 SDK / Client boundary
+
+本仓库维护数据库、CLI、SDK 和中间件。桌面源码、安装脚本及工作台测试在 [EonLoci Studio](https://github.com/guotao0628/EonLoci-Studio)。两仓使用独立版本、锁文件和 vX.Y.Z 标签，共用一个中英文官网。自研代码采用 Apache-2.0。变更公共契约时先验证旧库、旧回执和权限边界，再按[联合验收](docs/STUDIO.md)核对两个仓库的精确提交。数据库是样例权威来源，变更时同步 Studio 副本并复查许可与摘要。文档区分可用功能和规划。禁止提交本机配置、用户数据、密钥、未核实的兼容与性能承诺。
+
+Run database checks independently. Test SDK changes with the matching client before release. Keep generated binaries and credentials out of Git. Publish only tested stable assets with checksums.

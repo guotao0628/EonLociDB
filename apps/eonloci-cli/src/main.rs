@@ -133,11 +133,12 @@ fn execute() -> Result<()> {
     }
     if matches!(cmd, "help" | "--help") {
         println!("eonloci-cli [--db DIR] [--role admin|publisher|reader] COMMAND
-series help | example | init | migrate | doctor [--deep] | backup DEST | restore DEST [--legacy]
+directory | series help | example | init | migrate | doctor [--deep] | backup DEST | restore DEST [--legacy]
 import DIR [--dry-run] | publish VERSION | switch VERSION | catalog [QUERY] | describe VERSION
 query QUERY [--plan auto|scan|space|time|both] [--csv] | next RECEIPT | verify RECEIPT
-sql SELECT PARAMS_JSON | map QUERY FILE.png | geojson QUERY FILE.geojson
+sql-file FILE.json | sql SELECT PARAMS_JSON | map QUERY FILE.png | geojson QUERY FILE.geojson
 export QUERY FILE.csv|FILE.geojson MAX_ROWS
+export-receipt RECEIPT FILE.jsonl MAX_ROWS
 receipts | retain ID | unretain ID | prune DAYS [--apply]
 sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DATASET | drop-version VERSION | staged | discard VERSION");
         return Ok(());
@@ -171,14 +172,17 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             cmd,
             "query"
                 | "sql"
+                | "sql-file"
                 | "verify"
                 | "next"
                 | "map"
                 | "geojson"
                 | "sample"
+                | "directory"
                 | "catalog"
                 | "describe"
                 | "export"
+                | "export-receipt"
                 | "receipts"
                 | "prune"
                 | "retain"
@@ -225,6 +229,15 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 json!({"rebuilt":true,"changed":changed,"encoded_pages":d.store.encoded_pages,"dirty_pages":d.store.dirty_pages,"wal_bytes":d.store.wal_bytes,"data_bytes_written":d.store.data_bytes_written}),
             )
         }
+        "export-receipt" => {
+            let report = d.export_receipt(
+                arg(1)?,
+                Path::new(arg(2)?),
+                arg(3)?.parse()?,
+                &std::sync::atomic::AtomicBool::new(false),
+            )?;
+            print_json(json!(report))
+        }
         "export" => output::export(&mut d, read_query(arg(1)?)?, arg(2)?, arg(3)?.parse()?),
         "receipts" => print_json(d.receipt_report(30, false)?),
         "prune" => {
@@ -261,34 +274,10 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             d.store.backup(Path::new(arg(1)?))?;
             print_json(json!({"generation":d.store.generation,"verified":true}))
         }
+        "directory" => print_json(d.directory()?),
         "catalog" => {
-            let query = pos.get(1).map(|p| read_query(p)).transpose()?;
-            if let Some(q) = &query {
-                q.validate()?;
-            }
-            let mut items = vec![];
-            for (dataset, v) in &d.dir.current.clone() {
-                if d.allowed(dataset).is_err() {
-                    continue;
-                }
-                if query.as_ref().is_some_and(|q| q.dataset_id != *dataset) {
-                    continue;
-                }
-                let version = query
-                    .as_ref()
-                    .and_then(|q| q.version_id.as_ref())
-                    .unwrap_or(v);
-                let (s, count) = d.metadata(version, true)?;
-                ensure!(s.manifest.dataset_id == *dataset, "VERSION_GONE");
-                let mut item = eonloci_catalog::describe(
-                    &s,
-                    query.as_ref().and_then(|q| q.area.bbox),
-                    query.as_ref().map(|q| &q.time),
-                );
-                item["observations"] = json!(count);
-                items.push(item)
-            }
-            print_json(json!(items))
+            let q = pos.get(1).map(|p| read_query(p)).transpose()?;
+            print_json(json!(d.datasets(q.as_ref())?))
         }
         "describe" => {
             let (s, count) = d.metadata(arg(1)?, true)?;
@@ -304,10 +293,11 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 json!({"value":value,"unit":r.spec.unit,"asset":r.spec.asset_id,"version_id":s.manifest.version_id,"time":r.spec.time,"nodata":value.is_none()}),
             )
         }
-        "query" | "sql" | "verify" | "next" | "map" | "geojson" => {
+        "query" | "sql" | "sql-file" | "verify" | "next" | "map" | "geojson" => {
             let mut offset = 0;
             let mut after = None;
             let mut expected = None;
+            let mut order = None;
             let mut fields = Vec::new();
             let mut legacy = false;
             let mut q = match cmd {
@@ -321,8 +311,16 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                         after = receipt.last;
                         offset = receipt.next.context("INVALID_CURSOR")?
                     }
+                    order = receipt.order;
                     fields = receipt.fields.clone();
                     receipt.query.clone()
+                }
+                "sql-file" => {
+                    let (q, projection, old) =
+                        local::Statement::read(Path::new(arg(1)?))?.bind()?;
+                    ensure!(!old, "USE_PERIOD_END");
+                    fields = projection;
+                    q
                 }
                 "sql" => {
                     let (query, projection, old) =
@@ -341,21 +339,13 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
                 loaded,
                 metrics,
                 zoned,
-            } = d.query(&mut q, plan, auto, offset, after.as_ref())?;
-            let mut projected = serde_json::to_value(&page)?;
-            if !fields.is_empty() {
-                ensure!(!csv, "PROJECTION_REQUIRES_JSON");
-                for row in projected["rows"].as_array_mut().context("INVALID_ROWS")? {
-                    row.as_object_mut()
-                        .context("INVALID_ROW")?
-                        .retain(|k, _| fields.contains(k));
-                }
-            }
-            let digest = if fields.is_empty() {
-                hash(&page)?
+            } = if let Some(o) = &order {
+                d.ordered(&mut q, o, offset)?
             } else {
-                hash(&projected)?
+                d.query(&mut q, plan, auto, offset, after.as_ref())?
             };
+            ensure!(fields.is_empty() || !csv, "PROJECTION_REQUIRES_JSON");
+            let (projected, digest) = local::project(&page, &fields)?;
             if let Some(v) = expected {
                 ensure!(digest == v, "REPLAY_MISMATCH");
                 return print_json(json!({"verified":true,"digest":digest,"result":projected}));
@@ -383,13 +373,20 @@ sample VERSION LONGITUDE LATITUDE | reindex VERSION | revoke DATASET | grant DAT
             let mut id = None;
             let next = page.truncated.then_some(offset + q.limit);
             if role != Role::Reader {
-                id = Some(d.record(&page, q, offset, after, fields, digest.clone())?)
+                id = Some(d.record_ordered(
+                    &page,
+                    q,
+                    offset,
+                    after,
+                    (fields, order),
+                    digest.clone(),
+                )?)
             } else {
                 page.warnings.push("READ_ONLY_NO_RECEIPT".into())
             }
             let sync_us = receipt_time.elapsed().as_micros();
             let mut out = projected;
-            if cmd == "sql" {
+            if matches!(cmd, "sql" | "sql-file") {
                 out["time_semantics"] = json!("full_period");
                 if legacy {
                     out["compatibility_notice"] = json!(

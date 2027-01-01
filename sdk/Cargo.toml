@@ -1,0 +1,11 @@
+[package]
+name = "eonloci-sdk"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+eonloci_session = { package = "eonloci-cli", path = "../apps/eonloci-cli" }
+anyhow.workspace = true
+serde_json.workspace = true

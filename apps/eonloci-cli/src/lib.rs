@@ -1,4 +1,6 @@
 //! Local database sessions. Keep the exclusive writer on its owning thread.
+pub mod local;
+pub mod receipt_export;
 pub mod series;
 mod state;
 use anyhow::{Context, Result, ensure};
@@ -70,10 +72,22 @@ impl Db {
         fields: Vec<String>,
         digest: String,
     ) -> Result<String> {
+        self.record_ordered(page, query, offset, after, (fields, None), digest)
+    }
+    pub fn record_ordered(
+        &self,
+        page: &Page,
+        query: QueryV1,
+        offset: usize,
+        after: Option<Key>,
+        projection: (Vec<String>, Option<local::Order>),
+        digest: String,
+    ) -> Result<String> {
         let uuid = uuid::Uuid::new_v4();
         let key = uuid.to_string();
         let receipt = Receipt {
-            fields,
+            fields: projection.0,
+            order: projection.1,
             offset,
             after,
             last: page.rows.last().map(eonloci_core::row_key),
