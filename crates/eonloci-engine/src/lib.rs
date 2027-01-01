@@ -3,7 +3,7 @@ mod backup;
 mod budget;
 mod delta;
 mod recovery;
-fn sync_dir(path: &Path) -> Result<()> {
+pub fn sync_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(path)?.sync_all()?;
     #[cfg(not(unix))]

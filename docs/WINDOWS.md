@@ -11,8 +11,8 @@ The unsigned per-user MSI and portable ZIP carry the same CLI. Verify the source
 Compare the hashes in the download directory, then double-click the MSI. The Chinese wizard installs for the current user. The Start menu shortcut opens the installation directory. No PATH changes, service or database setup are required.
 
 ~~~powershell
-Get-FileHash .\EonLociDB-v0.2.0-windows-x86_64.msi
-Get-Content .\EonLociDB-v0.2.0-windows-x86_64-SHA256SUMS.txt
+Get-FileHash .\EonLociDB-v0.3.0-windows-x86_64.msi
+Get-Content .\EonLociDB-v0.3.0-windows-x86_64-SHA256SUMS.txt
 ~~~
 
 安装后在 PowerShell 中运行以下示例。使用 ZIP 时，将第一行改为解压目录。每次运行都会创建独立样例库，预期查询返回 B、C 两站。
@@ -46,5 +46,5 @@ Use PowerShell 7.2+ in the repository root on Windows x64 with the project toolc
 cargo fetch --locked
 & { Push-Location; try { ./scripts/preview.ps1 } finally { Pop-Location } }
 ./scripts/msi.ps1 -WixBin "$env:WIX\bin"
-./scripts/msi-check.ps1 -Package ./target/EonLociDB-v0.2.0-windows-x86_64.msi
+./scripts/msi-check.ps1 -Package ./target/EonLociDB-v0.3.0-windows-x86_64.msi
 ~~~

@@ -1,4 +1,5 @@
 //! Local database sessions. Keep the exclusive writer on its owning thread.
+pub mod series;
 mod state;
 use anyhow::{Context, Result, ensure};
 use eonloci_core::{Key, Plan, Stats, run};

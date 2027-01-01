@@ -1,0 +1,21 @@
+{
+  "at": "2026-01-01T08:00:00+08:00",
+  "source": "c1",
+  "crs": "EPSG:4326",
+  "area": [
+    109,
+    29,
+    111,
+    31
+  ],
+  "width": 2,
+  "height": 2,
+  "categorical": true,
+  "unit": "class",
+  "cells": [
+    1,
+    0,
+    null,
+    2
+  ]
+}

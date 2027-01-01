@@ -2,13 +2,13 @@
 use super::*;
 use std::{
     io::{Seek, SeekFrom},
-    rc::Rc,
+    sync::Arc,
 };
 pub(super) struct Pool {
     file: std::io::BufReader<File>,
     next: Option<u64>,
     pub sequential: u64,
-    frames: BTreeMap<u64, (u64, Rc<[u8; PAGE]>)>,
+    frames: BTreeMap<u64, (u64, Arc<[u8; PAGE]>)>,
     tick: u64,
     pub evictions: u64,
     capacity: usize,
@@ -30,7 +30,7 @@ impl Pool {
     pub(super) fn capacity(&self) -> usize {
         self.capacity
     }
-    pub(super) fn pin(&mut self, no: u64) -> Result<Rc<[u8; PAGE]>> {
+    pub(super) fn pin(&mut self, no: u64) -> Result<Arc<[u8; PAGE]>> {
         self.tick += 1;
         if let Some((age, frame)) = self.frames.get_mut(&no) {
             *age = self.tick;
@@ -41,7 +41,7 @@ impl Pool {
             let old = self
                 .frames
                 .iter()
-                .filter(|(_, (_, v))| Rc::strong_count(v) == 1)
+                .filter(|(_, (_, v))| Arc::strong_count(v) == 1)
                 .min_by_key(|(_, (age, _))| *age)
                 .map(|(k, _)| *k)
                 .context("BUFFER_EXHAUSTED")?;
@@ -59,7 +59,7 @@ impl Pool {
         let mut data = [0; PAGE];
         self.file.read_exact(&mut data)?;
         self.next = no.checked_add(1);
-        let guard = Rc::new(data);
+        let guard = Arc::new(data);
         self.frames.insert(no, (self.tick, guard.clone()));
         Ok(guard)
     }
@@ -79,7 +79,7 @@ mod tests {
         p.pin(2)?;
         assert!(!p.frames.contains_key(&1));
         p.pin(3)?;
-        assert!(Rc::ptr_eq(&guard, &p.pin(0)?));
+        assert!(Arc::ptr_eq(&guard, &p.pin(0)?));
         assert_eq!(p.evictions, 2);
         drop(guard);
         p.pin(3)?;
@@ -93,7 +93,7 @@ mod tests {
         f.write_all(&[7; PAGE * 2])?;
         let mut p = Pool::new(f, 1);
         let guard = p.pin(0)?;
-        assert!(Rc::ptr_eq(&guard, &p.pin(0)?));
+        assert!(Arc::ptr_eq(&guard, &p.pin(0)?));
         assert!(p.pin(1).is_err());
         drop(guard);
         assert_eq!(p.pin(1)?[0], 7);

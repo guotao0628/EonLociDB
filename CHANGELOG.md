@@ -1,5 +1,11 @@
 # 版本记录
 
+## v0.3.0 · 多指标时空序列 / Local time series
+
+- 新增独立的多指标查询接口、分段读写、分桶统计、区域关联和分块栅格分析。保留原降雨查询契约。
+- 增加进程内授权会话、受限双语查询、精确语义过滤、增量快照和按发布点恢复。升级前请独立备份，旧程序不得打开新版工作库。
+- Local analytics, scoped read sessions and incremental checkpoints. See [Series](docs/SERIES.md) for limits and migration.
+
 ## v0.2.0 · 本地会话、分页和数据运维
 
 - 提供可复用的本地会话、进程内共享快照、自动计划选择和执行统计。大版本逐行筛选，新回执使用末行键续页。

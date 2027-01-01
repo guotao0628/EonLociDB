@@ -1,4 +1,5 @@
 //! Backup images are immutable. Only the validated working copy loses the manifest.
+mod points;
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,7 +27,11 @@ fn check_files(root: &Path, identity: Option<[u8; 16]>) -> Result<BTreeMap<Strin
             .file_name()
             .into_string()
             .map_err(|_| anyhow::anyhow!("BAD_FILENAME"))?;
-        if !CORE.contains(&name.as_str()) && !name.ends_with(".receipt") {
+        if !CORE.contains(&name.as_str())
+            && !name.ends_with(".receipt")
+            && !name.ends_with(".eon3")
+            && name != "series.head"
+        {
             continue;
         }
         ensure!(item.file_type()?.is_file(), "BAD_BACKUP_FILE");
@@ -48,7 +53,11 @@ fn check_files(root: &Path, identity: Option<[u8; 16]>) -> Result<BTreeMap<Strin
         let mut f = File::open(item.path())?;
         let mut h = Sha256::new();
         let n = std::io::copy(&mut f, &mut h)?;
-        files.insert(name, (n, format!("{:x}", h.finalize())));
+        let digest = format!("{:x}", h.finalize());
+        if let Some(key) = name.strip_suffix(".eon3") {
+            ensure!(key == digest, "CORRUPT_SEGMENT");
+        }
+        files.insert(name, (n, digest));
     }
     ensure!(
         CORE.iter().all(|k| files.contains_key(*k)),

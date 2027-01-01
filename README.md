@@ -4,17 +4,30 @@ EonLociDB 是面向智能体与地理应用的时空数据库。单机 CLI 支�
 
 EonLociDB is a spatiotemporal database for AI agents and geospatial applications. The local CLI imports observations, filters by place and time, verifies results and restores backups.
 
-**v0.2.0 单机 CLI 源码 · Local CLI source**
+**v0.3.0 单机 CLI 源码 · Local CLI source**
 [中文官网](https://guotao0628.github.io/EonLociDB-website/) · [English](https://guotao0628.github.io/EonLociDB-website/en/) · [Windows x64](https://github.com/guotao0628/EonLociDB/releases/latest) · [更新记录 / Changes](CHANGELOG.md) · [Apache-2.0](LICENSE) · [官网源码 / Website](https://github.com/guotao0628/EonLociDB-website)
 
 限可信单用户环境和可重建数据。Windows x64 MSI 安装包和便携 ZIP 均未签名，Linux 仅验证了源码构建。请勿用于生产、多用户托管或唯一数据副本。
 
 Use reproducible data in a trusted single-user environment. The Windows x64 MSI and ZIP are unsigned. Linux is source-tested only. Keep original data separately. Production and multi-user hosting are unsupported.
 
-**软件优先 · 官网冻结在 v0.4.5**
-当前集中开发 EonLociDB 数据库。下一正式版公开并通过核验后，再集中更新中英文官网及两份 README。详见[软件优先与官网维护规约](docs/RELEASE_POLICY.md)。
+## v0.3.0 多指标查询 · Time series
 
-**Database development takes priority.** Website v0.4.5 is frozen until the next stable database release is published and verified. See the [release policy](docs/RELEASE_POLICY.md).
+[Windows MSI](https://github.com/guotao0628/EonLociDB/releases/download/v0.3.0/EonLociDB-v0.3.0-windows-x86_64.msi) · [ZIP](https://github.com/guotao0628/EonLociDB/releases/download/v0.3.0/EonLociDB-v0.3.0-windows-x86_64.zip) · [SHA-256](https://github.com/guotao0628/EonLociDB/releases/download/v0.3.0/EonLociDB-v0.3.0-windows-x86_64-SHA256SUMS.txt) · [发行规约 / Release policy](docs/RELEASE_POLICY.md)
+
+在同一单机库中管理温度、流量和降雨，按矩形区域和时间桶统计。新增分段写入、分块栅格比较、只读授权会话和增量快照。智能体接口支持受控中英文指标词，时间与范围由参数指定。升级前使用旧版本备份，恢复到独立目录后核验。
+
+Query temperature, flow and rainfall by area and time bucket. The local CLI adds segmented storage, grid comparison and incremental recovery. The embedded SDK supports scoped reads and a bounded bilingual vocabulary. Keep a separate backup before upgrading.
+
+[序列操作手册 / Series guide](docs/SERIES.md)
+
+~~~powershell
+$cli = './eonloci-cli.exe'
+$db = Join-Path $env:TEMP ("demo-" + [guid]::NewGuid())
+& $cli --db $db init
+& $cli --db $db series append fixtures/series/rows.jsonl
+& $cli --db $db series query fixtures/series/query.json
+~~~
 
 ## v0.2.0 本地会话与查询 · Local sessions and queries
 
@@ -39,18 +52,14 @@ Backups now include a SHA-256 inventory. Restore publishes a fresh directory aft
 
 在可信单机上使用固定版本查询和回执。当前应用集成通过 CLI 完成，独立 SDK 和 MCP 服务仍在规划中。Use pinned queries and receipts on a trusted machine. Integrations use the CLI. Standalone SDKs and MCP remain planned.
 
-## Windows x64 · 已发布的 v0.1.2 便携包 / Previous v0.1.2 package
+## Windows x64 · v0.3.0
 
-[GitHub Releases](https://github.com/guotao0628/EonLociDB/releases) 仅发布通过验收的正式版包。alpha、beta、rc 均限内部验证。请按版本核对安装包和校验文件。以下历史下载和官网资料对应 v0.1.2。
-
-Only verified stable packages are published on GitHub Releases. Preview builds stay internal. Match the checksums to your version. The older links below and the website cover v0.1.2.
-
-[下载 ZIP / Download](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/EonLociDB-v0.1.2-windows-x86_64.zip) · [SHA256SUMS.txt](https://github.com/guotao0628/EonLociDB/releases/download/v0.1.2/SHA256SUMS.txt)
+GitHub 仅发布正式版安装包。Only stable packages are published.
 
 在 PowerShell 7 中核对摘要，匹配后解压，在解压目录运行自检。Compare the SHA-256 digest in PowerShell 7. Extract only after it matches, then run the self-test inside the extracted directory.
 
 ~~~powershell
-Get-FileHash EonLociDB-v0.1.2-windows-x86_64.zip -Algorithm SHA256
+Get-FileHash EonLociDB-v0.3.0-windows-x86_64.zip -Algorithm SHA256
 ~~~
 
 ~~~powershell
@@ -91,7 +100,7 @@ flowchart LR
 ```sh
 git clone https://github.com/guotao0628/EonLociDB.git
 cd EonLociDB
-git checkout --detach v0.2.0
+git checkout --detach v0.3.0
 cargo fetch --locked
 cargo test --workspace --locked --offline
 cargo run --locked --offline -p eonloci-cli -- example

@@ -1,0 +1,6 @@
+{"schema":1,"dataset":"basin","source":"s1","station":"A","at":"2026-01-01T08:00:00+08:00","seconds":0,"metric":"temperature","unit":"degC","point":[110,30],"value":12.25,"quality":0}
+{"schema":1,"dataset":"basin","source":"s2","station":"A","at":"2026-01-01T08:00:00+08:00","seconds":0,"metric":"temperature","unit":"degC","point":[110,30],"value":null,"quality":0}
+{"schema":1,"dataset":"basin","source":"s3","station":"A","at":"2026-01-01T01:00:00Z","seconds":0,"metric":"temperature","unit":"degC","point":[110,30],"value":-2,"quality":0}
+{"schema":1,"dataset":"basin","source":"s4","station":"A","at":"2026-01-01T08:00:00+08:00","seconds":3600,"metric":"rain","unit":"mm","point":[110,30],"value":8,"quality":0}
+{"schema":1,"dataset":"basin","source":"s5","station":"A","at":"2026-01-01T08:00:00+08:00","seconds":900,"metric":"rain","unit":"mm","point":[110,30],"value":3,"quality":0}
+{"schema":1,"dataset":"basin","source":"s6","station":"A","at":"2026-01-01T08:00:00+08:00","seconds":0,"metric":"flow","unit":"m3/s","point":[110,30],"value":0,"quality":0}

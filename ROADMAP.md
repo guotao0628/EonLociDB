@@ -1,8 +1,10 @@
 # EonLociDB 数据库功能规划
 
+v0.3.0 新增[多指标序列、受控读取与增量恢复](docs/SERIES.md)。下文 P1、P2 为产品家族远期阶段，与单机版本的功能批次分开管理。
+
 [产品定位与 GeoAgent Studio 协作边界](docs/POSITIONING.md) · [中间件规划](docs/MIDDLEWARE_OPTIONS.md)
 
-EonLociDB 是面向智能体与地理应用的时空数据库。v0.2.0 源码包含单机 CLI、[本地会话与查询优化](docs/SESSION.md)。下文服务及应用里程碑仍为规划。下文描述验收目标，当前源码能力和限制以[操作手册](docs/P0_PREVIEW.md)为准。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
+EonLociDB 是面向智能体与地理应用的时空数据库。v0.3.0 源码包含单机 CLI、[本地会话与查询优化](docs/SESSION.md)。下文服务及应用里程碑仍为规划。下文描述验收目标，当前源码能力和限制以[操作手册](docs/P0_PREVIEW.md)为准。源码已按 [Apache-2.0](LICENSE) 公开。参阅[产品架构](ARCHITECTURE.md)、[开发清单](docs/BACKLOG.md)和[验收计划](docs/DELIVERY.md)。
 
 ## 目标与现状
 

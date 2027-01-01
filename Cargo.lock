@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "eonloci-catalog"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "eonloci-domain",
  "serde_json",
@@ -188,9 +188,10 @@ dependencies = [
 
 [[package]]
 name = "eonloci-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "eonloci-catalog",
  "eonloci-connect",
  "eonloci-core",
@@ -199,13 +200,14 @@ dependencies = [
  "eonloci-maps",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "uuid",
 ]
 
 [[package]]
 name = "eonloci-connect"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "csv",
@@ -220,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "eonloci-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "eonloci-domain",
@@ -231,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "eonloci-domain"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -242,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "eonloci-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -257,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "eonloci-maps"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "eonloci-domain",

@@ -32,6 +32,16 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/preview.ps1
+      - if: runner.os == 'Linux' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')
+        shell: pwsh
+        run: ./scripts/points.ps1 -Cli ./target/release/eonloci-cli -Folder ./target/recovery-case
+      - if: runner.os == 'Linux' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-case
+          path: target/recovery-case/
+          retention-days: 1
+          if-no-files-found: error
       - name: Check stable release branch
         if: runner.os == 'Windows' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')
         id: stable
@@ -85,6 +95,12 @@ jobs:
           $test = Get-ChildItem unpacked -Recurse -Filter portable-check.ps1
           if (@($test).Count -ne 1) { throw 'Expected one portable check' }
           & $test.FullName
+      - uses: actions/download-artifact@v4
+        with:
+          name: recovery-case
+          path: recovery-case
+      - shell: pwsh
+        run: ./recovery-case/points.ps1 -Cli ./unpacked/eonloci-cli.exe -Folder ./recovery-case -Restore
       - uses: actions/upload-artifact@v4
         with:
           name: portable-evidence

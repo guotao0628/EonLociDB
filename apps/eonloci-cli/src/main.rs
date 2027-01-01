@@ -122,6 +122,10 @@ fn execute() -> Result<()> {
         println!("EonLociDB {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if cmd == "series" {
+        ensure!(role == Role::Admin, "ACCESS_DENIED");
+        return print_json(series::command(&db, &pos[1..])?);
+    }
     if cmd == "example" {
         ensure!(pos.len() == 1, "BAD_ARGUMENT");
         println!("{}", example()?);
@@ -129,7 +133,7 @@ fn execute() -> Result<()> {
     }
     if matches!(cmd, "help" | "--help") {
         println!("eonloci-cli [--db DIR] [--role admin|publisher|reader] COMMAND
-example | init | migrate | doctor [--deep] | backup DEST | restore DEST [--legacy]
+series help | example | init | migrate | doctor [--deep] | backup DEST | restore DEST [--legacy]
 import DIR [--dry-run] | publish VERSION | switch VERSION | catalog [QUERY] | describe VERSION
 query QUERY [--plan auto|scan|space|time|both] [--csv] | next RECEIPT | verify RECEIPT
 sql SELECT PARAMS_JSON | map QUERY FILE.png | geojson QUERY FILE.geojson
